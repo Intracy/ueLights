@@ -1,0 +1,331 @@
+import { useMemo, useState } from 'react';
+import { EFFECT_KIND_LABELS, alertMatches, newId, type Alert, type Effect, type EffectKind, type PanelItem, type Settings } from '@uelights/shared';
+import { api } from '../api';
+import { useData } from '../data';
+import { Dialog, EffectPreview, Field, Icon, NumberInput, Switch, TopBar, confirmDelete } from '../ui';
+import { RewardPicker, blankAlert } from './AlertBuilder';
+
+/** Vorschau-Effekt für eine Panel-Kachel */
+function lookEffect(item: Pick<PanelItem, 'look' | 'colors' | 'name'>): Effect {
+  return {
+    id: 'preview',
+    name: item.name,
+    kind: item.look,
+    colors: item.colors.length ? item.colors : ['#b794ff'],
+    brightness: 100,
+    brightnessMin: 10,
+    durationMs: 4000,
+    speed: item.look === 'strobe' ? 2 : 1,
+    fadeInMs: 0,
+    fadeOutMs: 0,
+  };
+}
+
+function blankItem(): PanelItem {
+  return { id: '', name: '', description: '', look: 'rainbow', colors: ['#b794ff', '#3de0e8'], bits: 100, enabled: true };
+}
+
+/** Passt ein Alert zu einem Panel-Effekt? (Bits-Kauf als Probe-Event) */
+function alertsFor(item: PanelItem, alerts: Alert[]): Alert[] {
+  const ev = { id: 'probe', source: 'test' as const, type: 'panel' as const, rawType: 'panel', isTest: false, ts: '', panelItem: item.name, reward: item.name };
+  return alerts.filter((a) => a.trigger === 'panel' && alertMatches(a, ev));
+}
+
+export function PanelPage() {
+  const { settings, saveSettings, alerts, effects, live, run, save } = useData();
+  const panel = settings.twitchPanel;
+  const status = live.connections.find((c) => c.id === 'twitchPanel');
+  const [edit, setEdit] = useState<PanelItem | null>(null);
+  const [title, setTitle] = useState<string | null>(null);
+
+  const strip = (): Settings => {
+    const { meta: _m, ...rest } = settings;
+    return rest;
+  };
+  const savePanel = (patch: Partial<Settings['twitchPanel']>, msg?: string) =>
+    run(() => saveSettings({ ...strip(), twitchPanel: { ...panel, ...patch } }), msg);
+
+  const saveItem = async (item: PanelItem) => {
+    const it: PanelItem = { ...item, id: item.id || newId('pi'), name: item.name.trim(), description: item.description.trim(), reward: item.reward?.trim() || undefined };
+    const old = panel.items.find((x) => x.id === it.id);
+    const items = old ? panel.items.map((x) => (x.id === it.id ? it : x)) : [...panel.items, it];
+    await savePanel({ items }, old ? 'Effekt gespeichert' : 'Effekt angelegt');
+    // Umbenannt: Alerts mitziehen
+    if (old && old.name !== it.name) {
+      for (const a of alerts.filter((x) => x.trigger === 'panel' && x.conditions.reward?.trim().toLowerCase() === old.name.trim().toLowerCase())) {
+        await save('alerts', { ...a, conditions: { ...a.conditions, reward: it.name } });
+      }
+    }
+    setEdit(null);
+  };
+
+  const createAlert = async (item: PanelItem) => {
+    const a: Alert = { ...blankAlert(), name: `Panel: ${item.name}`, trigger: 'panel', conditions: { amount: { mode: 'any' }, reward: item.name, allowTest: true } };
+    const saved = await run(() => save('alerts', a));
+    if (saved) location.hash = `#/alerts/${saved.id}`;
+  };
+
+  const test = (item: PanelItem) =>
+    run(
+      () => api.post('/api/test-event', { type: 'panel', panelItem: item.name, reward: item.name, panelPayment: 'bits', amount: item.bits, user: 'testzuschauer' }),
+      `„${item.name}“ getestet`,
+    );
+
+  const ready = panel.enabled && status && status.state !== 'disabled';
+
+  return (
+    <>
+      <TopBar title="Twitch-Panel">
+        <button className="btn" disabled={!ready} onClick={() => run(() => api.post('/api/panel/sync'), 'An Twitch gesendet')}>
+          <Icon name="cloud_upload" />
+          <span className="hide-compact">An Twitch senden</span>
+        </button>
+      </TopBar>
+      <div className="page">
+        <section className="card">
+          <div className="row">
+            <span className="avatar">
+              <Icon name="storefront" />
+            </span>
+            <div className="grow" style={{ display: 'flex', flexDirection: 'column' }}>
+              <h2>Effekte unter deinem Stream</h2>
+              <span className="small muted">
+                Zuschauer wählen im Panel einen Effekt und bezahlen mit Bits oder Kanalpunkten. ueLights holt die Käufe ab und spielt den passenden Alert.
+              </span>
+            </div>
+            {status && status.state !== 'disabled' ? (
+              <span className={`chip ${status.state === 'ok' ? 'ok' : status.state === 'error' ? 'err' : 'wait'}`} title={status.detail}>
+                <span className="dot" />
+                {status.state === 'ok' ? 'verbunden' : status.state === 'error' ? 'Fehler' : 'verbindet …'}
+              </span>
+            ) : (
+              <a className="btn tonal" href="#/settings">
+                <Icon name="settings" />
+                Einrichten
+              </a>
+            )}
+          </div>
+          {status?.detail && status.state !== 'disabled' && (
+            <span className="small mono" style={{ color: status.state === 'error' ? 'var(--error)' : 'var(--on-surface-variant)' }}>
+              {status.detail}
+              {settings.meta.panelLastSync ? ` · zuletzt gesendet ${new Date(settings.meta.panelLastSync).toLocaleTimeString('de-DE')}` : ''}
+            </span>
+          )}
+          <div className="row" style={{ alignItems: 'flex-end' }}>
+            <Field label="Überschrift im Panel" compact>
+              <input value={title ?? panel.title} maxLength={60} onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== null && title !== panel.title && savePanel({ title }).then(() => setTitle(null))} />
+            </Field>
+            <Switch checked={panel.testMode} onChange={(v) => savePanel({ testMode: v }, v ? 'Testmodus an: Bits werden nicht echt abgebucht' : 'Testmodus aus: echte Bits')} label="Testmodus (keine echten Bits)" />
+          </div>
+        </section>
+
+        {panel.items.length === 0 ? (
+          <div className="empty">
+            <Icon name="storefront" style={{ fontSize: 40 }} />
+            Noch keine Effekte im Panel. Lege den ersten an, z. B. „Regenbogen für 100 Bits“.
+            <button className="btn" onClick={() => setEdit(blankItem())}>
+              <Icon name="add" />
+              Effekt anlegen
+            </button>
+          </div>
+        ) : (
+          <div className="list">
+            {panel.items.map((item, idx) => {
+              const matched = alertsFor(item, alerts);
+              return (
+                <div key={item.id} className={`list-item ${item.enabled ? '' : 'off'}`}>
+                  <div style={{ display: 'flex', flexDirection: 'column' }}>
+                    <button className="icon-btn" style={{ height: 24 }} aria-label="Nach oben" disabled={idx === 0} onClick={() => savePanel({ items: move(panel.items, idx, -1) })}>
+                      <Icon name="keyboard_arrow_up" />
+                    </button>
+                    <button className="icon-btn" style={{ height: 24 }} aria-label="Nach unten" disabled={idx === panel.items.length - 1} onClick={() => savePanel({ items: move(panel.items, idx, 1) })}>
+                      <Icon name="keyboard_arrow_down" />
+                    </button>
+                  </div>
+                  <div style={{ width: 140 }}>
+                    <EffectPreview effect={lookEffect(item)} leds={14} maxFlashHz={2} />
+                  </div>
+                  <div className="grow" style={{ display: 'flex', flexDirection: 'column', gap: 6, flexBasis: 240 }}>
+                    <span style={{ fontSize: 16, fontWeight: 500 }}>{item.name}</span>
+                    {item.description && <span className="small muted">{item.description}</span>}
+                    <span className="row" style={{ gap: 6 }}>
+                      {item.bits ? (
+                        <span className="tag" style={{ color: 'var(--primary)' }}>
+                          <Icon name="diamond" style={{ fontSize: 14 }} />
+                          {item.bits.toLocaleString('de-DE')} Bits
+                        </span>
+                      ) : null}
+                      {item.reward && (
+                        <span className="tag" style={{ color: 'var(--secondary)' }}>
+                          <Icon name="palette" style={{ fontSize: 14 }} />„{item.reward}“
+                        </span>
+                      )}
+                      {!item.bits && !item.reward && <span className="tag" style={{ color: 'var(--error)' }}>kein Preis – nicht im Panel</span>}
+                      {matched.length === 0 ? (
+                        <span className="tag" style={{ color: 'var(--error)' }}>kein Alert</span>
+                      ) : (
+                        matched.map((a) => (
+                          <a key={a.id} className="tag" href={`#/alerts/${a.id}`} style={{ color: 'var(--on-success-container)', textDecoration: 'none' }}>
+                            <Icon name="notifications_active" style={{ fontSize: 14 }} />
+                            {a.name}
+                          </a>
+                        ))
+                      )}
+                    </span>
+                  </div>
+                  {matched.length === 0 ? (
+                    <button className="chip selected" onClick={() => createAlert(item)}>
+                      <Icon name="add" />
+                      Alert anlegen
+                    </button>
+                  ) : (
+                    <button className="chip" onClick={() => test(item)}>
+                      <Icon name="play_arrow" />
+                      Testen
+                    </button>
+                  )}
+                  <label className="switch">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={item.enabled}
+                      onChange={(e) => savePanel({ items: panel.items.map((x) => (x.id === item.id ? { ...x, enabled: e.target.checked } : x)) })}
+                    />
+                    <span className="sr-only">Im Panel anzeigen</span>
+                  </label>
+                  <button className="icon-btn" aria-label="Bearbeiten" title="Bearbeiten" onClick={() => setEdit(structuredClone(item))}>
+                    <Icon name="edit" />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    aria-label="Löschen"
+                    title="Löschen"
+                    onClick={() => confirmDelete(item.name) && savePanel({ items: panel.items.filter((x) => x.id !== item.id) }, 'Effekt entfernt')}
+                  >
+                    <Icon name="delete" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <p className="small muted" style={{ margin: 0 }}>
+          Kanalpunkte lassen sich bei Twitch nur im Chat-Menü einlösen. Das Panel zeigt verknüpfte Belohnungen mit Kosten und erklärt den Weg; ausgelöst wird über die Twitch- oder StreamElements-Anbindung.
+          Bits-Käufe, die ueLights erst nach mehr als 10 Minuten sieht (z. B. weil es aus war), werden nur protokolliert.
+        </p>
+      </div>
+      {panel.items.length > 0 && (
+        <button className="fab" onClick={() => setEdit(blankItem())}>
+          <Icon name="add" />
+          Neuer Effekt
+        </button>
+      )}
+      {edit && <ItemDialog item={edit} effects={effects} taken={panel.items.filter((x) => x.id !== edit.id).map((x) => x.name.toLowerCase())} onClose={() => setEdit(null)} onSave={saveItem} />}
+    </>
+  );
+}
+
+function move<T>(list: T[], i: number, dir: -1 | 1): T[] {
+  const next = list.slice();
+  [next[i], next[i + dir]] = [next[i + dir], next[i]];
+  return next;
+}
+
+const LOOKS = Object.keys(EFFECT_KIND_LABELS) as EffectKind[];
+
+function ItemDialog({ item, effects, taken, onClose, onSave }: { item: PanelItem; effects: Effect[]; taken: string[]; onClose: () => void; onSave: (i: PanelItem) => Promise<void> }) {
+  const [d, setD] = useState<PanelItem>(item);
+  const up = (p: Partial<PanelItem>) => setD((x) => ({ ...x, ...p }));
+  const preview = useMemo(() => lookEffect(d), [d]);
+  const nameTaken = taken.includes(d.name.trim().toLowerCase());
+  const problem = !d.name.trim() ? 'Name fehlt' : nameTaken ? 'Name schon vergeben' : !d.bits && !d.reward ? 'Bits-Preis oder Kanalpunkte-Belohnung festlegen' : d.reward === '' ? 'Kanalpunkte-Belohnung wählen oder ausschalten' : '';
+
+  return (
+    <Dialog
+      title={item.id ? 'Panel-Effekt bearbeiten' : 'Neuer Panel-Effekt'}
+      onClose={onClose}
+      actions={
+        <>
+          {problem && <span className="small grow" style={{ color: 'var(--error)', alignSelf: 'center' }}>{problem}</span>}
+          <button className="btn text" onClick={onClose}>
+            Abbrechen
+          </button>
+          <button className="btn" disabled={!!problem} onClick={() => onSave(d)}>
+            <Icon name="save" />
+            Speichern
+          </button>
+        </>
+      }
+    >
+      <EffectPreview effect={preview} leds={24} maxFlashHz={2} />
+      <Field label="Name im Panel" hint="Kurz und eindeutig, max. 40 Zeichen. Der Alert erkennt den Effekt am Namen.">
+        <input value={d.name} maxLength={40} onChange={(e) => up({ name: e.target.value })} placeholder="Regenbogen" />
+      </Field>
+      <Field label="Beschreibung (optional)" hint={`${d.description.length}/80`}>
+        <input value={d.description} maxLength={80} onChange={(e) => up({ description: e.target.value })} placeholder="Alle LEDs laufen 10 Sekunden im Regenbogen." />
+      </Field>
+      <div className="row" style={{ alignItems: 'flex-end' }}>
+        <Field label="Aussehen der Kachel" compact>
+          <select value={d.look} onChange={(e) => up({ look: e.target.value as EffectKind })}>
+            {LOOKS.map((k) => (
+              <option key={k} value={k}>
+                {EFFECT_KIND_LABELS[k]}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {d.colors.map((col, i) => (
+          <Field key={i} label={`Farbe ${i + 1}`} compact>
+            <input
+              type="color"
+              value={col}
+              onChange={(e) => {
+                const c = d.colors.slice();
+                c[i] = e.target.value;
+                up({ colors: c });
+              }}
+            />
+          </Field>
+        ))}
+        {d.colors.length < 3 && (
+          <button className="icon-btn" aria-label="Farbe hinzufügen" title="Farbe hinzufügen" onClick={() => up({ colors: [...d.colors, '#3de0e8'] })}>
+            <Icon name="add" />
+          </button>
+        )}
+        {d.colors.length > 1 && (
+          <button className="icon-btn" aria-label="Letzte Farbe entfernen" title="Letzte Farbe entfernen" onClick={() => up({ colors: d.colors.slice(0, -1) })}>
+            <Icon name="remove" />
+          </button>
+        )}
+        {effects.length > 0 && (
+          <Field label="Aus eigenem Effekt übernehmen" compact>
+            <select
+              value=""
+              onChange={(e) => {
+                const fx = effects.find((x) => x.id === e.target.value);
+                if (fx) up({ look: fx.kind, colors: fx.colors.slice(0, 3), name: d.name || fx.name });
+              }}
+            >
+              <option value="">wählen …</option>
+              {effects.map((fx) => (
+                <option key={fx.id} value={fx.id}>
+                  {fx.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+      </div>
+
+      <span className="label">Bezahlen</span>
+      <Switch checked={!!d.bits} onChange={(v) => up({ bits: v ? item.bits || 100 : undefined })} label="Mit Bits im Panel kaufbar" />
+      {!!d.bits && (
+        <Field label="Preis in Bits" hint="1 bis 10 000 Bits. Twitch zieht die Bits direkt im Panel ab.">
+          <NumberInput value={d.bits} min={1} max={10000} onChange={(v) => up({ bits: Math.round(v) })} />
+        </Field>
+      )}
+      <Switch checked={d.reward !== undefined} onChange={(v) => up({ reward: v ? item.reward ?? '' : undefined })} label="Auch mit Kanalpunkten (verknüpfte Belohnung)" />
+      {d.reward !== undefined && <RewardPicker required value={d.reward || undefined} onChange={(reward) => up({ reward: reward ?? '' })} />}
+    </Dialog>
+  );
+}

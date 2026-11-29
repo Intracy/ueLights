@@ -96,6 +96,14 @@ export function SettingsPage() {
             dirty={dirty}
           />
 
+          <TwitchPanelSection
+            p={s.twitchPanel}
+            status={conn('twitchPanel')}
+            detectedId={settings.meta.panelBroadcasterId ?? null}
+            twitchLoggedIn={!!settings.twitch.accessToken}
+            onChange={(v) => up('twitchPanel', v)}
+          />
+
           <section className="card">
             <h2>Auslösung</h2>
             <Segmented
@@ -437,6 +445,52 @@ function TwitchSection({
       <Switch checked={ev.follow} onChange={(v) => setEv('follow', v)} label="Follows" />
       <Switch checked={ev.raid} onChange={(v) => setEv('raid', v)} label="Raids" />
       <span className="small muted">Kommt dasselbe Event auch über StreamElements, löst es trotzdem nur einmal aus.</span>
+    </section>
+  );
+}
+
+function TwitchPanelSection({
+  p,
+  status,
+  detectedId,
+  twitchLoggedIn,
+  onChange,
+}: {
+  p: Settings['twitchPanel'];
+  status?: { state: string; detail?: string };
+  detectedId: string | null;
+  twitchLoggedIn: boolean;
+  onChange: (v: Partial<Settings['twitchPanel']>) => void;
+}) {
+  return (
+    <section className="card">
+      <div className="row">
+        <h2 className="grow">Twitch-Panel</h2>
+        <StatusText state={status?.state as never} detail={status?.detail} />
+      </div>
+      <Switch checked={p.enabled} onChange={(v) => onChange({ enabled: v })} label="Eigene Twitch-Erweiterung (Panel unter dem Stream)" />
+      <span className="small muted">
+        dev.twitch.tv/console → <b>Erweiterungen</b> → Erweiterung anlegen (Typ „Panel“, Bits aktivieren). Die Werte stehen unter <b>Erweiterungseinstellungen</b>. Alles bleibt auf diesem Server.
+      </span>
+      <Field label="Client-ID der Erweiterung">
+        <input value={p.extensionId} onChange={(e) => onChange({ extensionId: e.target.value.trim() })} placeholder="abc123…" />
+      </Field>
+      <Field label="Erweiterungsgeheimnis" hint="„Erweiterungsgeheimnisse“ → Geheimnis anzeigen (Base64). Signiert Katalog und Live-Status.">
+        <input type="password" autoComplete="off" value={p.extensionSecret} onChange={(e) => onChange({ extensionSecret: e.target.value })} />
+      </Field>
+      <Field label="Client-Secret der Erweiterung" hint="„Client-Secret“ → Neues Secret erzeugen. Nötig für Bits-Produkte und um Bits-Käufe abzuholen.">
+        <input type="password" autoComplete="off" value={p.clientSecret} onChange={(e) => onChange({ clientSecret: e.target.value })} />
+      </Field>
+      <Field
+        label="Kanal-ID (optional)"
+        hint={detectedId && !p.broadcasterId ? `Aus der Twitch-Anmeldung: ${detectedId}` : twitchLoggedIn ? 'Leer = aus der Twitch-Anmeldung' : 'Ohne Twitch-Anmeldung oben hier deine numerische Kanal-ID eintragen'}
+      >
+        <input value={p.broadcasterId} onChange={(e) => onChange({ broadcasterId: e.target.value.replace(/\D/g, '') })} placeholder={detectedId ?? '12345678'} />
+      </Field>
+      <a className="btn tonal" href="#/panel" style={{ alignSelf: 'flex-start' }}>
+        <Icon name="storefront" />
+        Panel-Effekte verwalten
+      </a>
     </section>
   );
 }

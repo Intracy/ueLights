@@ -16,6 +16,7 @@ export const EVENT_ICONS: Record<EventType, string> = {
   superchat: 'paid',
   merch: 'shopping_bag',
   hypetrain: 'train',
+  panel: 'storefront',
   other: 'bolt',
 };
 

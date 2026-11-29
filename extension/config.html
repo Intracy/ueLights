@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ueLights – Konfiguration</title>
+    <link rel="stylesheet" href="panel.css" />
+    <link rel="stylesheet" href="config.css" />
+  </head>
+  <body class="config">
+    <main class="cfg">
+      <div class="brand">
+        <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21h6v-1H9v1zm3-19a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z" /></svg>
+        <div class="titles">
+          <span class="kicker">ueLights · Twitch-Panel</span>
+          <h1>Alles wird in ueLights eingestellt</h1>
+        </div>
+      </div>
+      <p>Effekte, Preise in Bits, verknüpfte Kanalpunkte-Belohnungen und das Aussehen legst du in deiner ueLights-App unter <b>Twitch-Panel</b> fest. ueLights überträgt sie automatisch hierher.</p>
+      <div class="state" id="state">Noch kein Katalog von ueLights empfangen.</div>
+      <ol>
+        <li>In ueLights → <b>Einstellungen → Twitch-Panel</b> Client-ID, Erweiterungsgeheimnis und Client-Secret dieser Erweiterung eintragen.</li>
+        <li>Unter <b>Twitch-Panel</b> Effekte anlegen und je Effekt einen Alert bauen.</li>
+        <li>„An Twitch senden“ – fertig. Das Panel zeigt sich unter deinem Stream.</li>
+      </ol>
+    </main>
+    <script src="https://extension-files.twitch.tv/helper/v1/twitch-ext.min.js"></script>
+    <script src="config.js"></script>
+  </body>
+</html>

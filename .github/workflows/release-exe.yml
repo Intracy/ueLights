@@ -11,6 +11,7 @@ on:
       - 'web/**'
       - 'packages/**'
       - 'scripts/build-exe.mjs'
+      - 'extension/**'
       - '.github/workflows/release-exe.yml'
   workflow_dispatch:
 
@@ -29,6 +30,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build:exe
+      - run: npm run build:extension
 
       - name: Smoke-Test (EXE starten, Web-App und API prüfen)
         shell: pwsh
@@ -50,13 +52,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ueLights-windows
-          path: release/ueLights.exe
+          path: |
+            release/ueLights.exe
+            release/ueLights-Twitch-Panel.zip
 
       - name: Release anlegen
         if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: release/ueLights.exe
+          files: |
+            release/ueLights.exe
+            release/ueLights-Twitch-Panel.zip
           tag_name: ${{ github.event.release.tag_name || github.ref_name }}
           generate_release_notes: true
           body: |

@@ -25,11 +25,13 @@ import { DriverRegistry } from './connectors/registry.js';
 import { discoverTwinkly } from './connectors/twinkly.js';
 import { discoverHueBridges, pairHueBridge } from './connectors/hue.js';
 import { normalizeWsUrl } from './connectors/types.js';
-import { AlertEngine } from './engine/engine.js';
+import { AlertEngine, inQuietHours } from './engine/engine.js';
 import { Player } from './engine/player.js';
 import { EventPipeline } from './events/pipeline.js';
 import { channelIdFromJwt, StreamElementsSource } from './sources/streamelements.js';
 import { TwitchAuth, TwitchSource } from './sources/twitch.js';
+import { TwitchPanel } from './sources/twitch-panel.js';
+import type { NormalizeResult } from './events/normalize.js';
 import { Store } from './store.js';
 
 const COOKIE = 'uelights_session';
@@ -57,6 +59,7 @@ export async function buildApp() {
     stateTimer = setTimeout(() => {
       stateTimer = null;
       broadcast({ type: 'state', state: liveState() });
+      panel.heartbeat();
     }, 50);
   };
   const toast = (level: 'info' | 'error', text: string) => broadcast({ type: 'toast', level, text });
@@ -94,13 +97,25 @@ export async function buildApp() {
     warn,
   });
   const pipeline = new EventPipeline(() => S().events.giftBundleWindowMs);
+  /** Eingehendes Event verarbeiten; Kanalpunkte einer Panel-Belohnung bekommen den Panel-Effekt dazu */
+  const ingest = (res: NormalizeResult) => {
+    const ev = res.event;
+    if (ev.type === 'channelPoints' && ev.reward) {
+      const r = ev.reward.trim().toLowerCase();
+      const item = S().twitchPanel.items.find((x) => x.enabled && x.reward && x.reward.trim().toLowerCase() === r);
+      if (item) {
+        ev.panelItem = item.name;
+        ev.panelPayment = 'channelPoints';
+      }
+    }
+    const { event, drop } = pipeline.process(res);
+    engine.handle(event, drop);
+    if (!drop && event.panelItem && event.panelPayment === 'channelPoints') panel.announce(event.user, event.panelItem, 'channelPoints');
+  };
   const se = new StreamElementsSource(
     S,
     config.seJwt,
-    (res) => {
-      const { event, drop } = pipeline.process(res);
-      engine.handle(event, drop);
-    },
+    ingest,
     pushState,
     app.log,
   );
@@ -119,16 +134,26 @@ export async function buildApp() {
   const twitch = new TwitchSource(
     () => S().twitch,
     twitchAuth,
-    (res) => {
-      const { event, drop } = pipeline.process(res);
-      engine.handle(event, drop);
-    },
+    ingest,
     pushState,
     app.log,
   );
+  const panel = new TwitchPanel(
+    S,
+    () => twitch.rewards(),
+    () => ({ paused: S().safety.paused, quiet: inQuietHours(S().safety.quietHours), busy: !!engine.nowPlaying, queue: engine.queueLength }),
+    ingest,
+    pushState,
+    app.log,
+    store.data.panelSeen ?? [],
+    (ids) => {
+      store.data.panelSeen = ids;
+      store.commit();
+    },
+  );
 
   function liveState(): LiveState {
-    const conns = [se.status, twitch.status, registry.ha.status, registry.amaran.status, registry.hue.status];
+    const conns = [se.status, twitch.status, panel.status, registry.ha.status, registry.amaran.status, registry.hue.status];
     if (store.data.lights.some((l) => l.connector === 'govee')) {
       conns.push({
         id: 'govee',
@@ -150,6 +175,7 @@ export async function buildApp() {
   const restartConnections = () => {
     se.restart();
     twitch.restart();
+    panel.restart();
     registry.ha.restart();
     registry.amaran.restart();
     registry.hue.restart();
@@ -218,6 +244,8 @@ export async function buildApp() {
     s.twitch.accessToken = s.twitch.accessToken ? MASK : '';
     s.twitch.refreshToken = s.twitch.refreshToken ? MASK : '';
     s.hue.clientKey = mask(s.hue.clientKey);
+    s.twitchPanel.extensionSecret = mask(s.twitchPanel.extensionSecret);
+    s.twitchPanel.clientSecret = mask(s.twitchPanel.clientSecret);
     return {
       ...s,
       meta: {
@@ -229,6 +257,8 @@ export async function buildApp() {
           : null,
         twitchError: twitchAuth.lastError || null,
         passwordFromEnv: !!config.password,
+        panelBroadcasterId: panel.broadcasterId || null,
+        panelLastSync: panel.lastSync || null,
         detectedChannelId: jwt ? channelIdFromJwt(jwt) ?? null : null,
       },
     };
@@ -261,6 +291,17 @@ export async function buildApp() {
     // Hue-Schlüssel und Zertifikat setzt nur das Koppeln
     next.hue = { ...cur.hue, ...(next.hue ?? {}), appKey: cur.hue.appKey, clientKey: cur.hue.clientKey, certFingerprint: cur.hue.certFingerprint };
     if (next.hue.bridgeIp !== cur.hue.bridgeIp) next.hue = { ...next.hue, appKey: '', clientKey: '', certFingerprint: '' };
+    // Twitch-Panel: maskierte Geheimnisse behalten
+    {
+      const p = cur.twitchPanel;
+      const np = { ...p, ...(next.twitchPanel ?? {}) };
+      if (!np.extensionSecret || np.extensionSecret.startsWith(MASK)) np.extensionSecret = p.extensionSecret;
+      if (!np.clientSecret || np.clientSecret.startsWith(MASK)) np.clientSecret = p.clientSecret;
+      np.extensionSecret = np.extensionSecret.trim();
+      np.clientSecret = np.clientSecret.trim();
+      np.items = Array.isArray(np.items) ? np.items : [];
+      next.twitchPanel = np;
+    }
     delete (next as unknown as Record<string, unknown>).meta;
     // Pause wird nur über /api/pause geschaltet
     next.safety = { ...next.safety, paused: cur.safety.paused };
@@ -268,9 +309,19 @@ export async function buildApp() {
     const reconnect =
       JSON.stringify([cur.streamelements, cur.homeassistant, cur.amaran, cur.hue, cur.twitch]) !==
       JSON.stringify([next.streamelements, next.homeassistant, next.amaran, next.hue, next.twitch]);
+    const panelKeys = (p: Settings['twitchPanel']) => [p.enabled, p.extensionId, p.extensionSecret, p.clientSecret, p.broadcasterId];
+    const panelRestart = JSON.stringify(panelKeys(cur.twitchPanel)) !== JSON.stringify(panelKeys(next.twitchPanel));
+    const panelSync = !panelRestart && JSON.stringify(cur.twitchPanel) !== JSON.stringify(next.twitchPanel);
     store.data.settings = next;
     store.commit();
     if (reconnect) restartConnections();
+    else if (panelRestart) panel.restart();
+    else if (panelSync && panel.status.state !== 'disabled') {
+      panel
+        .sync()
+        .then(() => toast('info', 'Twitch-Panel aktualisiert'))
+        .catch((err) => warn(`Twitch-Panel: ${(err as Error).message}`));
+    }
     pushState();
     return publicSettings();
   });
@@ -517,6 +568,17 @@ export async function buildApp() {
     }
   });
 
+  // Twitch-Panel
+  app.post('/api/panel/sync', async (_req, reply) => {
+    if (panel.status.state === 'disabled') return fail(reply, 400, 'Twitch-Panel ist ausgeschaltet');
+    try {
+      await panel.sync();
+      return { ok: true, status: panel.status, lastSync: panel.lastSync };
+    } catch (err) {
+      return fail(reply, 502, (err as Error).message);
+    }
+  });
+
   // Philips Hue
   app.get('/api/hue/bridges', async () => discoverHueBridges());
   app.post<{ Body: { ip: string } }>('/api/hue/pair', async (req, reply) => {
@@ -603,6 +665,7 @@ export async function buildApp() {
     const { apiKey: _ak, ...amRest } = s.amaran;
     const { appKey: _hk, clientKey: _hc, certFingerprint: _hf, ...hueRest } = s.hue;
     const { accessToken: _ta, refreshToken: _tr, expiresAt: _te, userId: _tu, login: _tl, scopes: _ts, ...twRest } = s.twitch;
+    const { extensionSecret: _pe, clientSecret: _pc, ...panelRest } = s.twitchPanel;
     const backup: Backup = {
       version: 1,
       exportedAt: new Date().toISOString(),
@@ -610,7 +673,7 @@ export async function buildApp() {
       effects: store.data.effects,
       lights: store.data.lights,
       groups: store.data.groups,
-      settings: { ...s, streamelements: seRest, homeassistant: haRest, amaran: amRest as Settings['amaran'], hue: hueRest as Settings['hue'], twitch: twRest as Settings['twitch'] },
+      settings: { ...s, streamelements: seRest, homeassistant: haRest, amaran: amRest as Settings['amaran'], hue: hueRest as Settings['hue'], twitch: twRest as Settings['twitch'], twitchPanel: panelRest },
     };
     reply.header('Content-Disposition', `attachment; filename="uelights-backup-${new Date().toISOString().slice(0, 10)}.json"`);
     return backup;
@@ -630,6 +693,7 @@ export async function buildApp() {
         homeassistant: { ...b.settings.homeassistant, token: cur.homeassistant.token },
         amaran: { ...cur.amaran, ...b.settings.amaran, apiKey: cur.amaran.apiKey },
         hue: { ...cur.hue, ...(b.settings.hue ?? {}), appKey: cur.hue.appKey, clientKey: cur.hue.clientKey, certFingerprint: cur.hue.certFingerprint },
+        twitchPanel: { ...cur.twitchPanel, ...(b.settings.twitchPanel ?? {}), extensionSecret: cur.twitchPanel.extensionSecret, clientSecret: cur.twitchPanel.clientSecret },
         twitch: { ...cur.twitch, ...(b.settings.twitch ?? {}), accessToken: cur.twitch.accessToken, refreshToken: cur.twitch.refreshToken, expiresAt: cur.twitch.expiresAt, userId: cur.twitch.userId, login: cur.twitch.login, scopes: cur.twitch.scopes },
       };
     }
@@ -673,6 +737,7 @@ export async function buildApp() {
   app.addHook('onClose', async () => {
     se.stop();
     twitch.stop();
+    panel.stop();
     registry.stopAll();
     store.flush();
     for (const c of clients) c.close();

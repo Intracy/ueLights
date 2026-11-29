@@ -1,0 +1,9 @@
+body.config { overflow: auto; }
+.cfg { max-width: 640px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+.cfg .brand { display: flex; align-items: center; gap: 10px; }
+.cfg h1 { white-space: normal; font-size: 18px; line-height: 24px; }
+.cfg p, .cfg li { color: var(--on-surface-variant); }
+.cfg b { color: var(--on-surface); }
+.cfg ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.cfg .state { padding: 10px 12px; border-radius: 12px; background: var(--surface-high); border: 1px solid var(--outline-variant); font-family: var(--mono); font-size: 12px; }
+.cfg .state.ok { border-color: rgba(124, 242, 156, 0.4); color: var(--ok); }

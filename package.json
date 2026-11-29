@@ -16,7 +16,9 @@
     "test": "vitest run",
     "typecheck": "tsc -p packages/shared && tsc -p server --noEmit && tsc -p web --noEmit",
     "demo": "node scripts/demo-data.mjs ./demo-data && DATA_DIR=./demo-data UELIGHTS_DISABLE_AUTH=1 node server/dist/index.js",
-    "build:exe": "npm run build && node scripts/build-exe.mjs"
+    "build:exe": "npm run build && node scripts/build-exe.mjs",
+    "build:extension": "node scripts/build-extension.mjs",
+    "extension:preview": "node scripts/preview-extension.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.24.2",

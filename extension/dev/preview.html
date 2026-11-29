@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <title>ueLights Panel – Vorschau</title>
+    <style>
+      body { margin: 0; padding: 24px; background: #0e0e10; color: #efeff1; font: 14px system-ui, sans-serif; }
+      h1 { font-size: 18px; margin: 0 0 4px; }
+      p { margin: 0 0 20px; color: #adadb8; }
+      .row { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+      figure { margin: 0; }
+      figcaption { font-size: 12px; color: #adadb8; margin-bottom: 8px; }
+      iframe { width: 318px; height: 500px; border: 0; border-radius: 8px; background: #18181b; }
+    </style>
+  </head>
+  <body>
+    <h1>ueLights Twitch-Panel · lokale Vorschau</h1>
+    <p>Twitch ist hier nachgebaut. Klicke auf einen Effekt und „Mit Bits auslösen“.</p>
+    <div class="row">
+      <figure><figcaption>Bits · Lichter live</figcaption><iframe src="/panel.html?scenario=live" title="Bits"></iframe></figure>
+      <figure><figcaption>Kanalpunkte</figcaption><iframe src="/panel.html?scenario=points" title="Kanalpunkte"></iframe></figure>
+      <figure><figcaption>ueLights offline</figcaption><iframe src="/panel.html?scenario=offline" title="Offline"></iframe></figure>
+      <figure><figcaption>Testmodus</figcaption><iframe src="/panel.html?scenario=test" title="Test"></iframe></figure>
+    </div>
+  </body>
+</html>

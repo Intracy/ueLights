@@ -19,6 +19,8 @@ export interface StoreData {
   groups: Group[];
   settings: Settings;
   auth: { passwordHash?: string; sessionSecret?: string };
+  /** Schon verarbeitete Bits-Käufe aus dem Twitch-Panel (Transaktions-IDs) */
+  panelSeen?: string[];
 }
 
 /** Tief zusammenführen, damit neue Einstellungsfelder Standardwerte bekommen. */

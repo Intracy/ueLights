@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ueLights</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <main id="app" class="app" aria-live="polite">
+      <header class="head">
+        <div class="brand">
+          <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21h6v-1H9v1zm3-19a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z" /></svg>
+          <div class="titles">
+            <span class="kicker">ueLights · Lichtsteuerung</span>
+            <h1 id="title">Steuere meine Lichter</h1>
+          </div>
+        </div>
+        <span id="status" class="status wait"><span class="dot"></span><span id="status-text">…</span></span>
+      </header>
+
+      <div id="notice" class="notice" hidden></div>
+
+      <div id="tabs" class="tabs" role="tablist" aria-label="Bezahlart" hidden>
+        <button role="tab" id="tab-bits" class="tab on" aria-selected="true" data-tab="bits">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 10l8 12 8-12-8-8zm0 3.2L17.3 10 12 18.1 6.7 10 12 5.2z" /></svg>Bits
+        </button>
+        <button role="tab" id="tab-points" class="tab" aria-selected="false" data-tab="points">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9zm0 3a6 6 0 0 1 6 6h-2a4 4 0 0 0-4-4z" /></svg>Kanalpunkte
+        </button>
+      </div>
+
+      <section id="grid" class="grid" role="tabpanel" aria-labelledby="tab-bits"></section>
+
+      <div id="empty" class="empty" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21h6v-1H9v1zm3-19a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z" /></svg>
+        <span id="empty-text">Noch keine Effekte freigeschaltet.</span>
+      </div>
+
+      <footer id="ticker" class="ticker" hidden></footer>
+    </main>
+
+    <div id="sheet" class="scrim" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+        <div class="sheet-strip" id="sheet-strip"></div>
+        <div class="sheet-body">
+          <div class="sheet-head">
+            <h2 id="sheet-title"></h2>
+            <span id="sheet-price" class="price"></span>
+          </div>
+          <p id="sheet-desc" class="desc"></p>
+          <div id="sheet-points" class="steps" hidden>
+            <p>Kanalpunkte lassen sich bei Twitch nur im Chat einlösen:</p>
+            <ol>
+              <li>Unter dem Chat auf das <b>Kanalpunkte-Symbol</b> tippen</li>
+              <li>Belohnung <b id="sheet-reward"></b> wählen und einlösen</li>
+            </ol>
+            <p class="muted">Die Lichter reagieren automatisch.</p>
+          </div>
+          <p id="sheet-hint" class="hint" hidden></p>
+          <div class="sheet-actions">
+            <button id="sheet-cancel" class="btn text">Abbrechen</button>
+            <button id="sheet-buy" class="btn filled">Auslösen</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="https://extension-files.twitch.tv/helper/v1/twitch-ext.min.js"></script>
+    <script src="panel.js"></script>
+  </body>
+</html>

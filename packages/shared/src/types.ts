@@ -15,6 +15,8 @@ export type EventType =
   | 'superchat'
   | 'merch'
   | 'hypetrain'
+  /** Effekt aus dem Twitch-Panel (Bits im Panel oder verknüpfte Kanalpunkte-Belohnung) */
+  | 'panel'
   | 'other';
 
 export const EVENT_TYPE_LABELS: Record<EventType, string> = {
@@ -29,6 +31,7 @@ export const EVENT_TYPE_LABELS: Record<EventType, string> = {
   superchat: 'Superchat',
   merch: 'Merch',
   hypetrain: 'Hype-Train',
+  panel: 'Twitch-Panel',
   other: 'Sonstiges',
 };
 
@@ -41,6 +44,7 @@ export const EVENT_AMOUNT_UNIT: Partial<Record<EventType, string>> = {
   raid: 'Zuschauer',
   subscriber: 'Monate',
   channelPoints: 'Punkte',
+  panel: 'Bits',
 };
 
 export interface NormalizedEvent {
@@ -61,6 +65,10 @@ export interface NormalizedEvent {
   reward?: string;
   /** Sub-Stufe: "1000" | "2000" | "3000" | "prime" */
   subTier?: string;
+  /** Name des Panel-Effekts (Bits-Kauf im Panel oder Kanalpunkte-Belohnung, die mit einem Panel-Effekt verknüpft ist) */
+  panelItem?: string;
+  /** Womit im Panel bezahlt wurde */
+  panelPayment?: 'bits' | 'channelPoints';
   isTest: boolean;
   /** ISO-Zeitstempel des Ereignisses */
   ts: string;
@@ -263,6 +271,30 @@ export interface Alert {
   triggerMode?: 'inherit' | 'auto' | 'manual';
 }
 
+// ----------------------------- Twitch-Panel --------------------------------
+
+/** Ein Effekt, den Zuschauer im Twitch-Panel unter dem Stream auslösen können */
+export interface PanelItem {
+  id: string;
+  name: string;
+  /** Kurze Beschreibung im Panel (max. 80 Zeichen) */
+  description: string;
+  /** Wie die Vorschau-Kachel im Panel animiert ist */
+  look: EffectKind;
+  /** Hex-Farben der Vorschau (1–3) */
+  colors: string[];
+  /** Preis in Bits (1–10 000); leer = nicht mit Bits kaufbar */
+  bits?: number;
+  /** Verknüpfte Kanalpunkte-Belohnung (Titel wie auf Twitch); leer = keine Kanalpunkte */
+  reward?: string;
+  enabled: boolean;
+}
+
+/** SKU des Bits-Produkts zu einem Panel-Effekt */
+export function panelSku(item: Pick<PanelItem, 'id'>): string {
+  return `uel_${item.id}`.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 255);
+}
+
 // ----------------------------- Einstellungen -------------------------------
 
 export interface Settings {
@@ -297,6 +329,23 @@ export interface Settings {
     scopes: string[];
     /** Welche Events direkt von Twitch kommen */
     events: { channelPoints: boolean; cheer: boolean; follow: boolean; subs: boolean; raid: boolean };
+  };
+  /** Eigene Twitch-Erweiterung (Panel unter dem Stream) */
+  twitchPanel: {
+    enabled: boolean;
+    /** Client-ID der Erweiterung (dev.twitch.tv → Erweiterungen → Erweiterungs-Client-ID) */
+    extensionId: string;
+    /** Erweiterungsgeheimnis (Base64) – signiert Konfiguration und Live-Nachrichten */
+    extensionSecret: string;
+    /** Client-Secret der Erweiterung – für das App-Token (Bits-Produkte und -Käufe) */
+    clientSecret: string;
+    /** Kanal-ID; leer = aus der Twitch-Anmeldung */
+    broadcasterId: string;
+    /** Bits-Produkte als „in Entwicklung“ anlegen: Käufe im Hosted Test kosten keine echten Bits */
+    testMode: boolean;
+    /** Überschrift im Panel */
+    title: string;
+    items: PanelItem[];
   };
   hue: {
     enabled: boolean;
@@ -358,6 +407,16 @@ export const DEFAULT_SETTINGS: Settings = {
     login: '',
     scopes: [],
     events: { channelPoints: true, cheer: true, follow: true, subs: true, raid: true },
+  },
+  twitchPanel: {
+    enabled: false,
+    extensionId: '',
+    extensionSecret: '',
+    clientSecret: '',
+    broadcasterId: '',
+    testMode: true,
+    title: 'Steuere meine Lichter',
+    items: [],
   },
   hue: { enabled: false, bridgeIp: '', appKey: '', clientKey: '', certFingerprint: '' },
   safety: {
@@ -434,7 +493,8 @@ export interface Backup {
   effects: Effect[];
   lights: Light[];
   groups: Group[];
-  settings: Omit<Settings, 'streamelements' | 'homeassistant'> & {
+  settings: Omit<Settings, 'streamelements' | 'homeassistant' | 'twitchPanel'> & {
+    twitchPanel?: Omit<Settings['twitchPanel'], 'extensionSecret' | 'clientSecret'>;
     streamelements: Omit<Settings['streamelements'], 'jwt'>;
     homeassistant: Omit<Settings['homeassistant'], 'token'>;
   };

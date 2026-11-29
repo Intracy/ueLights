@@ -20,7 +20,7 @@ import { useData } from '../data';
 import { Field, Icon, NumberInput, Segmented, Switch, TopBar } from '../ui';
 import { useTrackLabel } from './Alerts';
 
-function blankAlert(): Alert {
+export function blankAlert(): Alert {
   return {
     id: '',
     name: 'Neuer Alert',
@@ -40,7 +40,7 @@ function blankAlert(): Alert {
 const AMOUNT_TYPES: EventType[] = ['tip', 'cheer', 'giftSub', 'raid', 'subscriber', 'superchat', 'channelPoints'];
 
 /** Kanalpunkte-Belohnung wählen: Liste von Twitch (wenn angemeldet) oder Name frei eingeben */
-function RewardPicker({ value, onChange }: { value?: string; onChange: (reward: string | undefined, cost?: number) => void }) {
+export function RewardPicker({ value, onChange, required }: { value?: string; onChange: (reward: string | undefined, cost?: number) => void; required?: boolean }) {
   const { settings } = useData();
   const [rewards, setRewards] = useState<Array<{ id: string; title: string; cost: number; enabled: boolean }> | null>(null);
   const [err, setErr] = useState('');
@@ -57,7 +57,11 @@ function RewardPicker({ value, onChange }: { value?: string; onChange: (reward: 
     <Field
       label="Belohnung"
       hint={
-        rewards
+        required
+          ? rewards
+            ? 'Belohnung, die Zuschauer im Kanalpunkte-Menü einlösen. Kosten stellst du auf Twitch ein.'
+            : err || 'Titel genau wie auf Twitch. Mit Twitch-Anmeldung gibt es hier eine Auswahlliste.'
+          : rewards
           ? 'Leer = jede Belohnung. Für „ab X Punkte“ oben Stufen nach Betrag verwenden.'
           : err || 'Genau wie in Twitch, Groß-/Kleinschreibung egal. Leer = jede Belohnung. Mit Twitch-Anmeldung gibt es hier eine Auswahlliste.'
       }
@@ -70,7 +74,7 @@ function RewardPicker({ value, onChange }: { value?: string; onChange: (reward: 
             onChange(e.target.value || undefined, r?.cost);
           }}
         >
-          <option value="">jede Belohnung</option>
+          <option value="">{required ? 'wählen …' : 'jede Belohnung'}</option>
           {value && !rewards.some((r) => r.title === value) && <option value={value}>{value} (nicht mehr auf Twitch)</option>}
           {rewards.map((r) => (
             <option key={r.id} value={r.title}>
@@ -295,6 +299,30 @@ export function AlertBuilder({ id }: { id: string }) {
                     })
                   }
                 />
+              )}
+              {draft.trigger === 'panel' && (
+                <Field
+                  label="Panel-Effekt"
+                  hint={
+                    <>
+                      Greift bei Bits-Käufen im Panel und bei der verknüpften Kanalpunkte-Belohnung. Effekte verwaltest du unter <a href="#/panel">Twitch-Panel</a>.
+                    </>
+                  }
+                >
+                  <select value={draft.conditions.reward ?? ''} onChange={(e) => update({ conditions: { ...draft.conditions, reward: e.target.value || undefined } })}>
+                    <option value="">jeder Panel-Effekt</option>
+                    {draft.conditions.reward && !settings.twitchPanel.items.some((i) => i.name === draft.conditions.reward) && (
+                      <option value={draft.conditions.reward}>{draft.conditions.reward} (nicht mehr im Panel)</option>
+                    )}
+                    {settings.twitchPanel.items.map((i) => (
+                      <option key={i.id} value={i.name}>
+                        {i.name}
+                        {i.bits ? ` · ${i.bits} Bits` : ''}
+                        {i.reward ? ' · Kanalpunkte' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
               )}
               <Field label="Nachricht enthält (optional)" hint={draft.trigger === 'chatMessage' ? 'z. B. „!farbe“ für einen Chat-Befehl' : undefined}>
                 <input value={draft.conditions.textContains ?? ''} onChange={(e) => update({ conditions: { ...draft.conditions, textContains: e.target.value || undefined } })} />

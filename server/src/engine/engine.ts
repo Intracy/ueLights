@@ -25,7 +25,7 @@ export interface EngineHooks {
   warn: (msg: string) => void;
 }
 
-function inQuietHours(q: Settings['safety']['quietHours'], now = new Date()): boolean {
+export function inQuietHours(q: Settings['safety']['quietHours'], now = new Date()): boolean {
   if (!q.enabled) return false;
   const toMin = (s: string) => {
     const [h, m] = s.split(':').map(Number);
@@ -38,7 +38,7 @@ function inQuietHours(q: Settings['safety']['quietHours'], now = new Date()): bo
 }
 
 export function summarizeEvent(ev: NormalizedEvent): string {
-  const label = EVENT_TYPE_LABELS[ev.type];
+  const label = ev.panelItem ? `${ev.type === 'panel' ? 'Panel' : 'Kanalpunkte'}: ${ev.panelItem}` : EVENT_TYPE_LABELS[ev.type];
   const amount =
     ev.amount !== undefined
       ? ev.type === 'tip' || ev.type === 'superchat'

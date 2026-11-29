@@ -11,6 +11,8 @@ export type PublicSettings = Settings & {
     detectedChannelId: string | null;
     twitchLogin?: { userCode: string; verificationUri: string; expiresAt: number } | null;
     twitchError?: string | null;
+    panelBroadcasterId?: string | null;
+    panelLastSync?: string | null;
   };
 };
 

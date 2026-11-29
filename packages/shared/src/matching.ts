@@ -76,12 +76,15 @@ export interface AlertMatch {
 /** Prüft die Bedingungen eines Alerts (ohne Cooldown). */
 export function alertMatches(alert: Alert, ev: NormalizedEvent): AlertMatch | null {
   if (!alert.enabled) return null;
-  if (alert.trigger !== ev.type) return null;
+  // Panel-Alerts greifen auch bei Kanalpunkten, deren Belohnung mit einem Panel-Effekt verknüpft ist
+  const asPanel = alert.trigger === 'panel' && !!ev.panelItem;
+  if (alert.trigger !== ev.type && !asPanel) return null;
   const c = alert.conditions;
   if (ev.isTest && !c.allowTest) return null;
   if (c.provider && ev.provider && c.provider.toLowerCase() !== ev.provider.toLowerCase()) return null;
   if (c.textContains && !(ev.message ?? '').toLowerCase().includes(c.textContains.toLowerCase())) return null;
-  if (c.reward && (ev.reward ?? '').trim().toLowerCase() !== c.reward.trim().toLowerCase()) return null;
+  const reward = alert.trigger === 'panel' ? ev.panelItem : ev.reward;
+  if (c.reward && (reward ?? '').trim().toLowerCase() !== c.reward.trim().toLowerCase()) return null;
   if (c.subTier && ev.subTier && c.subTier !== ev.subTier) return null;
 
   let specificity = 0;

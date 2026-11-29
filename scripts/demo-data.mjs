@@ -91,6 +91,16 @@ const alerts = [
     tracks: [tr('r1', 'li_virt_kette', own('fx_raid_welle')), tr('r2', 'li_amaran_deko', native('effect:0'), 0, 5000)],
   },
   {
+    ...base, id: 'al_panel_regenbogen', name: 'Panel: Regenbogen', trigger: 'panel', mode: 'single',
+    conditions: { amount: { mode: 'any' }, reward: 'Regenbogen', allowTest: true },
+    tracks: [tr('p1', 'li_virt_kette', own('fx_regenbogen'))],
+  },
+  {
+    ...base, id: 'al_panel_puls', name: 'Panel: Lila Puls', trigger: 'panel', mode: 'single',
+    conditions: { amount: { mode: 'any' }, reward: 'Lila Puls', allowTest: true },
+    tracks: [tr('p2', 'li_virt_leiste', own('fx_puls_violett'))],
+  },
+  {
     ...base, id: 'al_chat', name: 'Chat: !party', trigger: 'chatMessage', mode: 'single', cooldownMs: 60000,
     conditions: { amount: { mode: 'any' }, textContains: '!party', allowTest: true },
     tracks: [tr('h1', 'li_ha_lampe', native('ha-effect:0'), 0, 8000)],
@@ -103,6 +113,14 @@ const settings = {
   amaran: { enabled: false, url: 'ws://192.168.178.20:33782/ws', clientId: 'uelights', intensityScale: 100, presetCommand: 'set_preset', sceneCommand: 'set_scene' },
   safety: { maxFlashHz: 3, staleEventSec: 30, queueMax: 10, paused: false, quietHours: { enabled: false, from: '23:00', to: '08:00' }, lockSceneLights: true },
   events: { giftBundleWindowMs: 15000, channelCurrency: 'EUR', fxRates: { USD: 0.92, GBP: 1.17, CHF: 1.06 }, foreignCurrency: 'convert' },
+  twitchPanel: {
+    enabled: false, extensionId: '', extensionSecret: '', clientSecret: '', broadcasterId: '', testMode: true, title: 'Steuere meine Lichter',
+    items: [
+      { id: 'pi_regenbogen', name: 'Regenbogen', description: 'Alle LEDs laufen 10 Sekunden im Regenbogen.', look: 'rainbow', colors: ['#b794ff'], bits: 100, reward: 'Licht: Regenbogen', enabled: true },
+      { id: 'pi_puls', name: 'Lila Puls', description: 'Sanftes Atmen in Lila.', look: 'pulse', colors: ['#b794ff', '#3de0e8'], bits: 50, enabled: true },
+      { id: 'pi_lauflicht', name: 'Lauflicht', description: 'Ein Lichtpunkt jagt über die Twinkly.', look: 'chase', colors: ['#3de0e8', '#22004f'], bits: 200, enabled: true },
+    ],
+  },
   triggerMode: 'auto',
   colorCommandRate: 5,
   realtimeFps: 25,

@@ -9,6 +9,7 @@ import { AlertBuilder } from './pages/AlertBuilder';
 import { EffectsPage } from './pages/Effects';
 import { LightsPage } from './pages/Lights';
 import { SettingsPage } from './pages/Settings';
+import { PanelPage } from './pages/Panel';
 
 interface AuthStatus {
   configured: boolean;
@@ -58,6 +59,7 @@ function Shell() {
   else if (section === 'effects') page = <EffectsPage selectedId={route[1]} />;
   else if (section === 'lights') page = <LightsPage />;
   else if (section === 'settings') page = <SettingsPage />;
+  else if (section === 'panel') page = <PanelPage />;
   else page = <LivePage />;
 
   const builder = section === 'alerts' && !!route[1];
@@ -81,6 +83,12 @@ function Shell() {
               {d.label}
             </a>
           ))}
+          <a href="#/panel" className={`rail-item ${section === 'panel' ? 'active' : ''}`} aria-current={section === 'panel' ? 'page' : undefined}>
+            <span className="pill">
+              <Icon name="storefront" />
+            </span>
+            Panel
+          </a>
           <div className="rail-section" style={{ marginTop: 'auto' }}>
             <a href="#/settings" className={`rail-item ${section === 'settings' ? 'active' : ''}`}>
               <span className="pill">

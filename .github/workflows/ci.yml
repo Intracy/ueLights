@@ -18,6 +18,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run build:extension
 
   docker:
     # Gleicher Build wie auf der Synology (nas/uelights-update.sh), inkl. Start-Test
