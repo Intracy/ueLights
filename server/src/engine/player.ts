@@ -32,7 +32,10 @@ interface PlannedTrack {
   light: Light;
   driver: LightDriver;
   track: Track;
+  /** Abspieldauer (ggf. an der Gesamtdauer abgeschnitten) */
   durationMs: number;
+  /** Länge, über die der Effekt berechnet wird (ungeschnitten) */
+  effectMs?: number;
 }
 
 const sleep = (ms: number, signal: AbortSignal) =>
@@ -87,6 +90,7 @@ export class Player {
       if (extra && extra.id === id) return extra;
       return this.deps.getEffects().find((e) => e.id === id) ?? null;
     }
+    if (track.effect.type === 'inline') return { ...track.effect.effect, id: `inline:${track.id}` };
     if (track.effect.type === 'eventColor') {
       const color = parseColorFromText(ev?.message) ?? parseColorFromText(ev?.reward) ?? track.effect.fallback;
       return solidEffect(color, track.effect.brightness, track.durationMs ?? 8000);
@@ -100,12 +104,16 @@ export class Player {
     let totalMs = 0;
     for (const { alert, tier } of req.alerts) {
       const list = alert.mode === 'tiers' ? tier?.tracks ?? [] : alert.tracks;
+      // Gesamtdauer: Blöcke darüber hinaus werden abgeschnitten
+      const limit = (alert.mode === 'tiers' ? tier?.durationMs : alert.durationMs) || undefined;
       for (const track of list) {
         const effect = this.effectFor(track, req.event);
         const ratio = effect ? amountRatio(effect.amountMapping, req.event?.amount) : undefined;
-        const durationMs = effect ? effectiveDuration(effect, ratio, track.durationMs) : track.durationMs ?? 5000;
+        const effectMs = effect ? effectiveDuration(effect, ratio, track.durationMs) : track.durationMs ?? 5000;
+        const durationMs = limit !== undefined ? Math.min(effectMs, limit - track.offsetMs) : effectMs;
+        if (durationMs <= 0) continue;
         for (const light of this.resolveLights(track)) {
-          tracks.push({ light, driver: this.deps.registry.get(light), track, durationMs });
+          tracks.push({ light, driver: this.deps.registry.get(light), track, durationMs, effectMs });
           totalMs = Math.max(totalMs, track.offsetMs + durationMs);
         }
       }
@@ -187,7 +195,7 @@ export class Player {
     // Erst den Echtzeitmodus vorbereiten: dabei lernt der Treiber die echte LED-Anzahl
     if (realtime) await driver.beginRealtime?.();
     const ledCount = realtime ? driver.ledCount() : 1;
-    const ctx = { ledCount, amountRatio: ratio, maxFlashHz: settings.safety.maxFlashHz, durationMs: pt.durationMs };
+    const ctx = { ledCount, amountRatio: ratio, maxFlashHz: settings.safety.maxFlashHz, durationMs: pt.effectMs ?? pt.durationMs };
     const t0 = Date.now();
     let last: Rgb | null = null;
     let lastB = -1;

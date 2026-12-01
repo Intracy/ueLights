@@ -18,6 +18,7 @@ export function useTrackLabel() {
         return effects.find((e) => e.id === id)?.name ?? 'Effekt fehlt';
       }
       if (t.effect.type === 'eventColor') return 'Farbe aus Nachricht';
+      if (t.effect.type === 'inline') return t.effect.effect.name || 'Eigener Effekt';
       const nativeId = t.effect.nativeId;
       for (const l of lights) {
         const n = l.nativeEffects.find((x) => x.id === nativeId);

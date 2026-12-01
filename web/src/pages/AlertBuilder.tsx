@@ -1,24 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  CONNECTOR_LABELS,
   EVENT_AMOUNT_UNIT,
   EVENT_TYPE_LABELS,
   describeAmount,
-  effectiveDuration,
   newId,
   validateTiers,
   type Alert,
   type AmountCondition,
-  type ConnectorType,
   type EventType,
   type Tier,
   type Track,
-  type Light,
 } from '@uelights/shared';
 import { api } from '../api';
 import { useData } from '../data';
 import { Field, Icon, NumberInput, Segmented, Switch, TopBar } from '../ui';
-import { useTrackLabel } from './Alerts';
+import { Timeline } from './Timeline';
 
 function blankAlert(): Alert {
   return {
@@ -137,12 +133,11 @@ function nextTier(tiers: Tier[], isMoney: boolean): Tier {
 }
 
 export function AlertBuilder({ id }: { id: string }) {
-  const { alerts, lights, groups, effects, settings, save, run, notify } = useData();
+  const { alerts, settings, save, run, notify } = useData();
   const existing = alerts.find((a) => a.id === id);
   const [draft, setDraft] = useState<Alert>(() => (existing ? structuredClone(existing) : blankAlert()));
   const [tierId, setTierId] = useState<string | undefined>(draft.tiers[0]?.id);
   const [dirty, setDirty] = useState(false);
-  const label = useTrackLabel();
 
   useEffect(() => {
     if (existing && !dirty) setDraft(structuredClone(existing));
@@ -167,27 +162,6 @@ export function AlertBuilder({ id }: { id: string }) {
   };
   const setTier = (t: Tier) => update({ tiers: draft.tiers.map((x) => (x.id === t.id ? t : x)) });
 
-  const trackDuration = (t: Track) => {
-    if (t.durationMs) return t.durationMs;
-    if (t.effect.type === 'own') {
-      const eid = t.effect.effectId;
-      const e = effects.find((x) => x.id === eid);
-      return e ? effectiveDuration(e, undefined) : 5000;
-    }
-    return t.effect.type === 'eventColor' ? 8000 : 5000;
-  };
-  const total = Math.max(1000, ...tracks.map((t) => t.offsetMs + trackDuration(t)));
-
-  const byConnector = useMemo(() => {
-    const m = new Map<ConnectorType, typeof lights>();
-    for (const l of lights) {
-      const list = m.get(l.connector) ?? [];
-      list.push(l);
-      m.set(l.connector, list);
-    }
-    return m;
-  }, [lights]);
-
   const doSave = async () => {
     if (!draft.name.trim()) return notify('Bitte einen Namen vergeben', 'error');
     const saved = await run(() => save('alerts', draft), 'Alert gespeichert');
@@ -209,21 +183,6 @@ export function AlertBuilder({ id }: { id: string }) {
       if (id === 'new') location.replace(`#/alerts/${saved.id}`);
     }
     run(() => api.post(`/api/alerts/${target.id}/fire`, { tierId: tier?.id }), 'Alert eingereiht');
-  };
-
-  const addTrack = () => {
-    const firstLight = lights.find((l) => l.enabled && l.role === 'deco') ?? lights[0];
-    const firstEffect = effects[0];
-    if (!firstLight && groups.length === 0) return notify('Lege zuerst unter „Lichter“ ein Licht an', 'error');
-    setTracks([
-      ...tracks,
-      {
-        id: newId('tr'),
-        target: firstLight ? { kind: 'light', lightId: firstLight.id } : { kind: 'group', groupId: groups[0].id },
-        effect: firstEffect ? { type: 'own', effectId: firstEffect.id } : { type: 'eventColor', fallback: '#b794ff', brightness: 100 },
-        offsetMs: 0,
-      },
-    ]);
   };
 
   return (
@@ -393,6 +352,8 @@ export function AlertBuilder({ id }: { id: string }) {
               </section>
             )}
 
+          </div>
+          <div className="list" style={{ gap: 16 }}>
             <section className="card">
               <h2>4 · Optionen</h2>
               <Field label="Danach">
@@ -422,181 +383,28 @@ export function AlertBuilder({ id }: { id: string }) {
               <Switch checked={draft.enabled} onChange={(v) => update({ enabled: v })} label="Alert aktiv" />
             </section>
           </div>
-
-          <section className="card" style={{ minWidth: 0 }}>
-            <div className="row">
-              <h2 className="grow">3 · Licht-Spuren{tier ? ` · ${tier.label}` : ''}</h2>
-              <span className="mono small muted">Dauer {(total / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} s</span>
-            </div>
-            {draft.mode === 'tiers' && !tier && <div className="empty">Lege zuerst eine Stufe an.</div>}
-            {(draft.mode === 'single' || tier) && (
-              <>
-                {tracks.length > 0 && (
-                  <div className="list" style={{ gap: 6 }}>
-                    <div className="timeline-scale" style={{ paddingLeft: 168 }}>
-                      {[0, 0.25, 0.5, 0.75].map((f) => (
-                        <span key={f} style={{ flex: 1 }}>
-                          {((total * f) / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} s
-                        </span>
-                      ))}
-                      <span>{(total / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} s</span>
-                    </div>
-                    {tracks.map((t, i) => {
-                      const left = (t.offsetMs / total) * 100;
-                      const width = Math.max(4, (trackDuration(t) / total) * 100);
-                      const colors = [
-                        ['var(--primary)', 'var(--on-primary)'],
-                        ['var(--secondary-container)', 'var(--on-secondary-container)'],
-                        ['var(--success-container)', 'var(--on-success-container)'],
-                      ][i % 3];
-                      return (
-                        <div key={t.id} className="row" style={{ flexWrap: 'nowrap' }}>
-                          <span className="small" style={{ width: 156, flex: '0 0 156px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={label.target(t)}>
-                            {label.target(t)}
-                          </span>
-                          <div className="timeline-row">
-                            <div className="timeline-bar" style={{ left: `${left}%`, width: `${Math.min(100 - left, width)}%`, background: colors[0], color: colors[1] }}>
-                              {label.effect(t)}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="list">
-                  {tracks.map((t) => (
-                    <TrackEditor
-                      key={t.id}
-                      track={t}
-                      byConnector={byConnector}
-                      onChange={(nt) => setTracks(tracks.map((x) => (x.id === t.id ? nt : x)))}
-                      onDelete={() => setTracks(tracks.filter((x) => x.id !== t.id))}
-                    />
-                  ))}
-                </div>
-                {tracks.length === 0 && <div className="empty">Noch keine Spuren. Füge Lichter hinzu und wähle je einen Effekt.</div>}
-                <button className="btn tonal" style={{ alignSelf: 'flex-start' }} onClick={addTrack}>
-                  <Icon name="add" />
-                  Licht hinzufügen
-                </button>
-                <p className="small muted" style={{ margin: 0 }}>
-                  Bildlichter (Rolle „Bildlicht“) sind gesperrt, solange die Sperre in den Einstellungen aktiv ist ({settings.safety.lockSceneLights ? 'aktiv' : 'aus'}).
-                </p>
-              </>
-            )}
-          </section>
         </div>
+        <section className="card" style={{ minWidth: 0 }}>
+          <div className="row">
+            <h2 className="grow">3 · Licht-Spuren{tier ? ` · ${tier.label}` : ''}</h2>
+          </div>
+          {draft.mode === 'tiers' && !tier && <div className="empty">Lege zuerst eine Stufe an.</div>}
+          {(draft.mode === 'single' || tier) && (
+            <>
+              <Timeline
+                key={tier?.id ?? 'single'}
+                tracks={tracks}
+                onChange={setTracks}
+                totalMs={draft.mode === 'tiers' ? tier?.durationMs : draft.durationMs}
+                onTotal={(ms) => (draft.mode === 'tiers' ? tier && setTier({ ...tier, durationMs: ms }) : update({ durationMs: ms }))}
+              />
+              <p className="small muted" style={{ margin: 0 }}>
+                Bildlichter (Rolle „Bildlicht“) sind gesperrt, solange die Sperre in den Einstellungen aktiv ist ({settings.safety.lockSceneLights ? 'aktiv' : 'aus'}).
+              </p>
+            </>
+          )}
+        </section>
       </div>
     </>
   );
 }
-
-function TrackEditor({
-    track,
-    byConnector,
-    onChange,
-    onDelete,
-  }: {
-    track: Track;
-    byConnector: Map<ConnectorType, Light[]>;
-    onChange: (t: Track) => void;
-    onDelete: () => void;
-  }) {
-    const { lights, groups, effects, settings } = useData();
-    const targetValue = track.target.kind === 'light' ? `l:${track.target.lightId}` : `g:${track.target.groupId}`;
-    const light = track.target.kind === 'light' ? lights.find((l) => l.id === (track.target as { lightId: string }).lightId) : undefined;
-    const effectValue =
-      track.effect.type === 'own' ? `o:${track.effect.effectId}` : track.effect.type === 'native' ? `n:${track.effect.nativeId}` : 'c:';
-    return (
-      <div className="list-item" style={{ padding: 12, alignItems: 'flex-end' }}>
-        <Field label="Licht / Gruppe" compact>
-          <select
-            value={targetValue}
-            onChange={(e) => {
-              const v = e.target.value;
-              const target: Track['target'] = v.startsWith('l:') ? { kind: 'light', lightId: v.slice(2) } : { kind: 'group', groupId: v.slice(2) };
-              const effect = track.effect.type === 'native' ? (effects[0] ? { type: 'own' as const, effectId: effects[0].id } : track.effect) : track.effect;
-              onChange({ ...track, target, effect });
-            }}
-          >
-            {[...byConnector.entries()].map(([c, ls]) => (
-              <optgroup key={c} label={CONNECTOR_LABELS[c]}>
-                {ls.map((l) => (
-                  <option key={l.id} value={`l:${l.id}`} disabled={l.role === 'scene' && settings.safety.lockSceneLights}>
-                    {l.name}
-                    {l.role === 'scene' ? ' · Bildlicht' : ''}
-                    {!l.enabled ? ' · aus' : ''}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-            {groups.length > 0 && (
-              <optgroup label="Gruppen">
-                {groups.map((g) => (
-                  <option key={g.id} value={`g:${g.id}`}>
-                    {g.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-        </Field>
-        <Field label="Effekt" compact>
-          <select
-            value={effectValue}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v.startsWith('o:')) onChange({ ...track, effect: { type: 'own', effectId: v.slice(2) } });
-              else if (v.startsWith('n:')) onChange({ ...track, effect: { type: 'native', nativeId: v.slice(2) } });
-              else onChange({ ...track, effect: { type: 'eventColor', fallback: '#b794ff', brightness: 100 } });
-            }}
-          >
-            <optgroup label="Eigene Effekte">
-              {effects.map((e) => (
-                <option key={e.id} value={`o:${e.id}`}>
-                  {e.name}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Interaktiv">
-              <option value="c:">Farbe aus Nachricht / Kanalpunkte</option>
-            </optgroup>
-            {light && light.nativeEffects.length > 0 && (
-              <optgroup label={`Hersteller · ${CONNECTOR_LABELS[light.connector]}`}>
-                {light.nativeEffects.map((n) => (
-                  <option key={n.id} value={`n:${n.id}`}>
-                    {n.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-        </Field>
-        {track.effect.type === 'eventColor' && (
-          <Field label="Ersatzfarbe" compact>
-            <input
-              type="color"
-              value={track.effect.fallback}
-              onChange={(e) => onChange({ ...track, effect: { ...(track.effect as { type: 'eventColor'; fallback: string; brightness: number }), fallback: e.target.value } })}
-            />
-          </Field>
-        )}
-        <Field label="Start (s)" compact>
-          <NumberInput value={track.offsetMs / 1000} onChange={(v) => onChange({ ...track, offsetMs: Math.max(0, Math.round(v * 1000)) })} style={{ width: 80 }} />
-        </Field>
-        <Field label={`Dauer (s)${track.effect.type === 'own' ? ' leer = Effekt' : ''}`} compact>
-          <NumberInput
-            value={track.durationMs ? track.durationMs / 1000 : undefined}
-            onChange={(v) => onChange({ ...track, durationMs: v > 0 ? Math.round(v * 1000) : undefined })}
-            style={{ width: 90 }}
-            placeholder={track.effect.type === 'own' ? 'auto' : track.effect.type === 'eventColor' ? '8' : '5'}
-          />
-        </Field>
-        <button className="icon-btn" aria-label="Spur entfernen" onClick={onDelete}>
-          <Icon name="delete" />
-        </button>
-      </div>
-    );
-  }

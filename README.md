@@ -96,8 +96,8 @@ Beim ersten Öffnen legst du ein Passwort fest. Danach in **Einstellungen → St
 | **⚡ Auslösung** | **Automatisch** (Standard): Eingehende StreamElements-Events lösen sofort aus. **Manuell**: Alerts warten im Live-Feed auf *Freigeben* oder *Verwerfen*. Umschalter oben rechts, pro Alert übersteuerbar. |
 | **🎯 Trigger** | Spende (Tip), Bits, Sub/Resub, Gift-Subs (Gift-Bomben werden gebündelt), Raid, Follow, Kanalpunkte, Chat-Nachrichten und -Befehle, Superchat, Merch, Hype-Train |
 | **🪜 Bedingungen & Stufen** | Betrag *genau / von–bis / ab*, beliebig viele Stufen mit Prüfung auf Lücken und Überschneidungen, Text in der Nachricht, Kanalpunkte-Belohnung, Plattform, Sub-Stufe, Testevents an/aus. Ein exakter Betrag (z. B. 13,37 €) schlägt jeden Bereich. |
-| **🎬 Alert-Builder** | Beliebig viele Alerts. Pro Alert bzw. Stufe beliebig viele **Licht-Spuren** (Licht oder Gruppe + Effekt + Start + Dauer) auf einer Zeitleiste. Priorität per Reihenfolge, Cooldown, „zusätzlich ausführen“. |
-| **🌈 Eigene Effekte** | Statisch, Puls, Strobe, Farbwechsel, Regenbogen, Lauflicht, Füllstand, Überblenden, mit Live-Vorschau im Browser. Derselbe Renderer läuft auf dem Server, die Vorschau entspricht also genau dem, was die Lichter zeigen. |
+| **🎬 Alert-Builder** | Beliebig viele Alerts. **Zeitleiste mit Drag & Drop:** je Licht oder Gruppe eine Spur, darauf **verkettete Effekt-Blöcke** (z. B. 2 s Blitz, dann 4 s Farbwelle), verschieben, an den Kanten auf Länge ziehen, teilen, duplizieren. Gesamtdauer pro Alert/Stufe, jede Spur darf kürzer sein. Vorschau mit Abspielkopf. Priorität per Reihenfolge, Cooldown, „zusätzlich ausführen“. |
+| **🌈 Eigene Effekte** | Statisch, Puls, Strobe, Farbwechsel, Regenbogen, Lauflicht, Füllstand, Überblenden und **eigene Abfolgen** (Schritte mit Farbe, Helligkeit, Länge, hart oder überblendet). **Tempo-Verlauf** (z. B. Strobo, der langsam beginnt und immer schneller wird), Blitzlänge, Vorlagen, Live-Vorschau. Effekte lassen sich direkt im Block bauen oder in der Bibliothek speichern; der Flacker-Schutz gilt immer. Derselbe Renderer läuft auf dem Server, die Vorschau entspricht also genau dem, was die Lichter zeigen. |
 | **🏭 Hersteller-Effekte** | Twinkly-Movies, Playlists und eingebaute Effekte · Govee-App-Szenen (lokal per `ptReal`) · amaran-Effekte, Presets, Quickshots und Szenen · Hue-Szenen (auch dynamisch) und Lampen-Effekte wie Kerze und Kaminfeuer · Home-Assistant-Effekte, Szenen und Skripte |
 | **💶 Betrag als Parameter** | Helligkeit, Füllstand oder Dauer wachsen mit der Höhe der Spende oder der Bits |
 | **🎨 Farbe aus dem Chat** | Kanalpunkte „Farbe wählen: blau“ oder `!farbe #ff00ff` färben die Lichter (Farbwörter auf Deutsch/Englisch und Hex) |
@@ -112,9 +112,9 @@ Beim ersten Öffnen legst du ein Passwort fest. Danach in **Einstellungen → St
 
 <img src="docs/images/live.png" alt="Live-Seite mit laufendem Alert, virtuellen LED-Streifen und Event-Feed">
 
-### Alert-Builder: Stufen und Licht-Spuren
+### Alert-Builder: Zeitleiste mit verketteten Effekten
 
-<img src="docs/images/builder.png" alt="Alert-Builder mit Spenden-Stufen und Zeitleiste der Licht-Spuren">
+<img src="docs/images/builder.png" alt="Alert-Builder: Zeitleiste mit zwei Spuren und verketteten Blöcken, darunter der Block-Inspektor mit Strobo, der schneller wird">
 
 <table>
 <tr>
@@ -409,7 +409,8 @@ npm run build
 - [ ] MQTT-Konnektor
 - [ ] Räumliche Twinkly-Effekte aus dem gemappten Layout
 - [ ] Spendenziele und Hype-Train als dauerhafte Füllstandsanzeige
-- [ ] Zeitleiste und Alert-Reihenfolge per Drag & Drop
+- [x] Zeitleiste per Drag & Drop mit verketteten Effekten
+- [ ] Alert-Reihenfolge per Drag & Drop
 - [ ] Undo/Versionen, Statistik je Alert und Gerät
 - [ ] Warteschlange je Gerät (parallele Alerts auf verschiedenen Lichtern)
 

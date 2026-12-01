@@ -83,7 +83,8 @@ export type EffectKind =
   | 'rainbow'
   | 'chase'
   | 'fill'
-  | 'fade';
+  | 'fade'
+  | 'sequence';
 
 export const EFFECT_KIND_LABELS: Record<EffectKind, string> = {
   static: 'Statische Farbe',
@@ -94,7 +95,22 @@ export const EFFECT_KIND_LABELS: Record<EffectKind, string> = {
   chase: 'Lauflicht',
   fill: 'Füllstand',
   fade: 'Überblenden',
+  sequence: 'Eigene Abfolge (Schritte)',
 };
+
+/** Ein Schritt einer eigenen Abfolge */
+export interface SequenceStep {
+  color: string;
+  /** Helligkeit 0–100 (0 = aus) */
+  brightness: number;
+  /** relative Länge (Gewicht) innerhalb eines Durchlaufs */
+  weight: number;
+  /** cut = hart umschalten, fade = über die Schrittlänge zum nächsten Schritt überblenden */
+  transition: 'cut' | 'fade';
+}
+
+/** Verlauf eines Tempo-Wechsels */
+export type SpeedCurve = 'linear' | 'easeIn' | 'easeOut';
 
 /** Effekte, die nur auf Lichtern mit Einzel-LED-Steuerung sinnvoll laufen. */
 export const PIXEL_ONLY_KINDS: EffectKind[] = ['chase', 'fill'];
@@ -125,6 +141,15 @@ export interface Effect {
   fadeOutMs: number;
   /** Betrag als Parameter (optional) */
   amountMapping?: AmountMapping;
+  /** Tempo am Ende (Tempo-Verlauf, z. B. Strobo wird schneller); leer = gleichbleibend */
+  speedEnd?: number;
+  speedCurve?: SpeedCurve;
+  /** Strobo: Anteil „an“ je Blitz (0,05–0,95), Standard 0,5 */
+  duty?: number;
+  /** Eigene Abfolge */
+  steps?: SequenceStep[];
+  /** Wie oft die Abfolge innerhalb der Dauer durchläuft */
+  repeat?: number;
 }
 
 // ----------------------------- Lichter -------------------------------------
@@ -212,7 +237,9 @@ export type EffectRef =
   | { type: 'own'; effectId: string }
   | { type: 'native'; nativeId: string }
   /** Farbe aus der Chat-Nachricht / Kanalpunkte-Eingabe lesen */
-  | { type: 'eventColor'; fallback: string; brightness: number };
+  | { type: 'eventColor'; fallback: string; brightness: number }
+  /** Effekt direkt im Block gebaut (nicht in der Bibliothek) */
+  | { type: 'inline'; effect: Effect };
 
 export type TrackTarget = { kind: 'light'; lightId: string } | { kind: 'group'; groupId: string };
 
@@ -231,6 +258,8 @@ export interface Tier {
   label: string;
   amount: AmountCondition;
   tracks: Track[];
+  /** Gesamtdauer dieser Stufe; leer = bis zum Ende des letzten Blocks */
+  durationMs?: number;
 }
 
 export interface AlertConditions {
@@ -256,6 +285,8 @@ export interface Alert {
   mode: 'single' | 'tiers';
   tracks: Track[];
   tiers: Tier[];
+  /** Gesamtdauer des Alerts; Blöcke werden hier abgeschnitten. Leer = bis zum Ende des letzten Blocks */
+  durationMs?: number;
   after: 'restore' | 'hold';
   cooldownMs: number;
   overlap: 'exclusive' | 'additive';

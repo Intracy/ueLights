@@ -2,17 +2,16 @@ import { useEffect, useState } from 'react';
 import {
   CONNECTOR_LABELS,
   EFFECT_KIND_LABELS,
-  PIXEL_ONLY_KINDS,
   defaultEffect,
   newId,
   type ConnectorType,
   type Effect,
-  type EffectKind,
   type Light,
 } from '@uelights/shared';
 import { api } from '../api';
 import { useData } from '../data';
 import { Dialog, EffectPreview, Field, Icon, NumberInput, Segmented, Switch, TopBar, confirmDelete } from '../ui';
+import { EffectFields } from '../effectFields';
 
 export function EffectsPage({ selectedId }: { selectedId?: string }) {
   const [tab, setTab] = useState<'own' | 'native'>(selectedId === 'native' ? 'native' : 'own');
@@ -104,7 +103,6 @@ function EffectEditor({ effect, onClose }: { effect: Effect; onClose: () => void
   const [testLight, setTestLight] = useState(lights.find((l) => l.enabled && l.role === 'deco')?.id ?? '');
   const [testAmount, setTestAmount] = useState<number | undefined>(e.amountMapping ? e.amountMapping.max / 2 : undefined);
   const set = (p: Partial<Effect>) => setE((x) => ({ ...x, ...p }));
-  const multiColor = !['static', 'rainbow'].includes(e.kind);
 
   return (
     <Dialog
@@ -129,76 +127,10 @@ function EffectEditor({ effect, onClose }: { effect: Effect; onClose: () => void
       }
     >
       <EffectPreview effect={e} leds={60} maxFlashHz={settings.safety.maxFlashHz} amount={testAmount} />
-      <div className="grid-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
-        <Field label="Name">
-          <input value={e.name} onChange={(ev) => set({ name: ev.target.value })} />
-        </Field>
-        <Field label="Art" hint={PIXEL_ONLY_KINDS.includes(e.kind) ? 'Läuft auf Twinkly pro LED, auf anderen Lichtern vereinfacht als Puls/Helligkeit.' : undefined}>
-          <select value={e.kind} onChange={(ev) => set({ kind: ev.target.value as EffectKind })}>
-            {Object.entries(EFFECT_KIND_LABELS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
-      {e.kind !== 'rainbow' && (
-        <div className="field">
-          <span>Farben</span>
-          <div className="row" style={{ gap: 8 }}>
-            {e.colors.map((c, i) => (
-              <div key={i} className="row" style={{ gap: 2 }}>
-                <input
-                  type="color"
-                  aria-label={`Farbe ${i + 1}`}
-                  value={c}
-                  onChange={(ev) => set({ colors: e.colors.map((x, j) => (j === i ? ev.target.value : x)) })}
-                  style={{ width: 48, height: 40, border: '1px solid var(--outline)', borderRadius: 8, background: 'none', padding: 2 }}
-                />
-                {e.colors.length > 1 && (
-                  <button className="icon-btn" style={{ width: 28, flexBasis: 28 }} aria-label="Farbe entfernen" onClick={() => set({ colors: e.colors.filter((_, j) => j !== i) })}>
-                    <Icon name="close" style={{ fontSize: 18 }} />
-                  </button>
-                )}
-              </div>
-            ))}
-            {multiColor && e.colors.length < 6 && (
-              <button className="chip" onClick={() => set({ colors: [...e.colors, '#3de0e8'] })}>
-                <Icon name="add" />
-                Farbe
-              </button>
-            )}
-          </div>
-          {(e.kind === 'chase' || e.kind === 'fill') && <span className="hint">Farbe 2 = Hintergrund</span>}
-        </div>
-      )}
-      <div className="grid-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
-        <Field label="Helligkeit %" compact>
-          <NumberInput value={e.brightness} min={1} max={100} onChange={(v) => set({ brightness: v })} />
-        </Field>
-        {['pulse', 'strobe', 'chase', 'fill'].includes(e.kind) && (
-          <Field label="Mindesthelligkeit %" compact>
-            <NumberInput value={e.brightnessMin} min={0} max={100} onChange={(v) => set({ brightnessMin: v })} />
-          </Field>
-        )}
-        <Field label="Dauer (s)" compact>
-          <NumberInput value={e.durationMs / 1000} min={0.2} max={120} onChange={(v) => set({ durationMs: Math.round(v * 1000) })} />
-        </Field>
-        <Field
-          label="Tempo (pro s)"
-          compact
-          hint={['strobe', 'pulse', 'colorCycle'].includes(e.kind) && e.speed > settings.safety.maxFlashHz ? `Begrenzt auf ${settings.safety.maxFlashHz}/s (Flacker-Schutz)` : undefined}
-        >
-          <NumberInput value={e.speed} min={0.05} max={20} onChange={(v) => set({ speed: v })} />
-        </Field>
-        <Field label="Einblenden (s)" compact>
-          <NumberInput value={e.fadeInMs / 1000} min={0} onChange={(v) => set({ fadeInMs: Math.round(v * 1000) })} />
-        </Field>
-        <Field label="Ausblenden (s)" compact>
-          <NumberInput value={e.fadeOutMs / 1000} min={0} onChange={(v) => set({ fadeOutMs: Math.round(v * 1000) })} />
-        </Field>
-      </div>
+      <Field label="Name">
+        <input value={e.name} onChange={(ev) => set({ name: ev.target.value })} />
+      </Field>
+      <EffectFields effect={e} onChange={setE} maxFlashHz={settings.safety.maxFlashHz} />
 
       <div className="card" style={{ background: 'var(--surface)', gap: 12 }}>
         <Switch
