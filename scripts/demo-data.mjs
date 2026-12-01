@@ -74,6 +74,7 @@ const alerts = [
     ...base, id: 'al_bits', name: 'Bits-Glühen', trigger: 'cheer', mode: 'single',
     conditions: { amount: { mode: 'min', min: 100 }, allowTest: true },
     tracks: [tr('b1', 'li_virt_kette', own('fx_bits_glow')), tr('b2', 'li_govee_tisch', own('fx_bits_glow'), 200)],
+    panel: { enabled: true, name: 'Bits-Glühen', description: 'Kette und Tischlampe glühen in Lila.', look: 'pulse', colors: ['#b794ff', '#3de0e8'], bits: 250 },
   },
   {
     ...base, id: 'al_gift', name: 'Gift-Bombe', trigger: 'giftSub', mode: 'single', cooldownMs: 5000,

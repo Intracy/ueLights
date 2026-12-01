@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { panelSku, type ConnectionStatus, type PanelItem, type Settings } from '@uelights/shared';
+import { panelOffers, panelSku, type Alert, type ConnectionStatus, type PanelItem, type Settings } from '@uelights/shared';
 import type { NormalizeResult } from '../events/normalize.js';
 
 /**
@@ -72,12 +72,12 @@ export interface PanelCatalog {
   }>;
 }
 
-export function buildCatalog(s: Settings['twitchPanel'], rewardCosts: Map<string, number>): PanelCatalog {
+export function buildCatalog(s: Settings['twitchPanel'], items: PanelItem[], rewardCosts: Map<string, number>): PanelCatalog {
   return {
     v: 1,
     h: s.title.slice(0, 60),
     t: s.testMode,
-    items: s.items
+    items: items
       .filter((x) => x.enabled && (validBits(x) || x.reward))
       .map((x) => ({
         i: x.id,
@@ -116,6 +116,7 @@ export function normalizeTransaction(tx: Obj, items: PanelItem[], now = Date.now
       reward: name,
       panelItem: name,
       panelPayment: 'bits',
+      panelAlertId: item?.alertId,
       message: dev ? 'Testkauf (keine echten Bits)' : undefined,
       isTest: false,
       ts,
@@ -154,6 +155,7 @@ export class TwitchPanel {
 
   constructor(
     private getSettings: () => Settings,
+    private getAlerts: () => Alert[],
     private getRewards: () => Promise<Array<{ title: string; cost: number }>>,
     private live: () => PanelLiveInfo,
     private onEvent: (res: NormalizeResult) => void,
@@ -169,6 +171,31 @@ export class TwitchPanel {
 
   private get cfg() {
     return this.getSettings().twitchPanel;
+  }
+
+  /** Eigene Panel-Effekte + Alerts mit Haken „Im Twitch-Panel anbieten“ */
+  items(): PanelItem[] {
+    return panelOffers(this.cfg.items, this.getAlerts());
+  }
+
+  private lastKey = '';
+  private keyTimer: NodeJS.Timeout | null = null;
+  /** Nach Änderungen an Alerts: nur übertragen, wenn sich am Panel etwas ändert */
+  maybeSync(): void {
+    if (this.stopped) return;
+    if (this.keyTimer) clearTimeout(this.keyTimer);
+    this.keyTimer = setTimeout(() => {
+      this.keyTimer = null;
+      if (this.catalogKey() === this.lastKey) return;
+      this.sync()
+        .then(() => this.setStatus('ok', this.detail()))
+        .catch((err) => this.setStatus('error', (err as Error).message));
+    }, 1500);
+  }
+
+  private catalogKey(): string {
+    const c = this.cfg;
+    return JSON.stringify([c.title, c.testMode, this.items()]);
   }
 
   /** Kanal-ID: eingetragen oder aus der Twitch-Anmeldung */
@@ -197,7 +224,7 @@ export class TwitchPanel {
   }
 
   private detail(): string {
-    const n = this.cfg.items.filter((x) => x.enabled).length;
+    const n = this.items().filter((x) => x.enabled && (validBits(x) || x.reward)).length;
     const bits = this.cfg.clientSecret ? 'Bits aktiv' : 'ohne Bits (Client-Secret fehlt)';
     return `${n} Effekte · ${bits}${this.cfg.testMode ? ' · Testmodus' : ''}`;
   }
@@ -209,7 +236,8 @@ export class TwitchPanel {
     if (this.pollTimer) clearTimeout(this.pollTimer);
     if (this.beatTimer) clearInterval(this.beatTimer);
     if (this.beatPending) clearTimeout(this.beatPending);
-    this.pollTimer = this.beatTimer = this.beatPending = null;
+    if (this.keyTimer) clearTimeout(this.keyTimer);
+    this.pollTimer = this.beatTimer = this.beatPending = this.keyTimer = null;
     if (announce && wasRunning) this.pubsub({ t: 's', st: 'offline' }).catch(() => undefined);
     if (announce) this.setStatus('disabled');
   }
@@ -287,22 +315,24 @@ export class TwitchPanel {
 
   private async doSync(): Promise<void> {
     const c = this.cfg;
+    const key = this.catalogKey();
+    const items = this.items();
     const costs = new Map<string, number>();
-    if (c.items.some((x) => x.reward)) {
+    if (items.some((x) => x.reward)) {
       try {
         for (const r of await this.getRewards()) costs.set(r.title.trim().toLowerCase(), r.cost);
       } catch {
         /* ohne Twitch-Anmeldung: Kosten fehlen im Panel */
       }
     }
-    const catalog = buildCatalog(c, costs);
+    const catalog = buildCatalog(c, items, costs);
     const content = JSON.stringify(catalog);
     if (content.length > SEGMENT_MAX) throw new Error(`Katalog zu groß (${content.length} von ${SEGMENT_MAX} Zeichen) – weniger Effekte oder kürzere Texte`);
 
     const problems: string[] = [];
     if (c.clientSecret) {
       try {
-        await this.syncProducts();
+        await this.syncProducts(items);
       } catch (err) {
         problems.push((err as Error).message);
       }
@@ -316,17 +346,18 @@ export class TwitchPanel {
     });
     await this.pubsub({ t: 'c', c: catalog }).catch((err) => problems.push((err as Error).message));
     this.lastSync = new Date().toISOString();
+    this.lastKey = key;
     this.heartbeat(true);
     if (problems.length) throw new Error(problems[0]);
   }
 
-  private async syncProducts(): Promise<void> {
+  private async syncProducts(items: PanelItem[]): Promise<void> {
     const token = await this.app();
     const c = this.cfg;
     const existing = await this.call('GET', '/bits/extensions?should_include_all=true', token);
     const list = Array.isArray(existing.data) ? (existing.data as Obj[]) : [];
     const bySku = new Map(list.map((p) => [String(p.sku), p]));
-    const wanted = c.items.filter((x) => x.enabled && validBits(x));
+    const wanted = items.filter((x) => x.enabled && validBits(x));
     const wantedSkus = new Set(wanted.map(panelSku));
     for (const item of wanted) {
       const sku = panelSku(item);
@@ -426,7 +457,7 @@ export class TwitchPanel {
         fresh++;
         if (String(tx.broadcaster_id ?? '') !== this.broadcasterId) continue;
         if (this.firstPoll && Date.now() - Date.parse(String(tx.timestamp)) > PANEL_MAX_AGE_MS) continue;
-        const res = normalizeTransaction(tx, this.cfg.items);
+        const res = normalizeTransaction(tx, this.items());
         if (!res) continue;
         this.onEvent(res);
         if (!res.skipReason) this.announce(res.event.user, res.event.panelItem!, 'bits');

@@ -16,7 +16,8 @@ flowchart LR
 ```
 
 - **Kein eigener Server im Internet, keine Portfreigabe.** Twitch hostet das Panel. ueLights baut nur ausgehende Verbindungen auf: es überträgt den Katalog, legt die Bits-Produkte an, holt Käufe ab und sendet den Status ans Panel.
-- **Effekte und Preise pflegst du in ueLights** (Seite *Panel*). „An Twitch senden“ aktualisiert das Panel sofort bei allen Zuschauern.
+- **Effekte und Preise pflegst du in ueLights** – entweder direkt im Alert (Haken **„Im Twitch-Panel anbieten“** bei Bits- und Kanalpunkte-Alerts) oder als eigene Panel-Effekte auf der Seite *Panel*.
+- **Alert-Angebote:** Ein Bits-Kauf im Panel löst genau diesen Alert aus, unabhängig von seiner Betragsbedingung (bei Stufen wählt der Preis die Stufe). Bei Kanalpunkte-Alerts zeigt das Panel die Belohnung des Alerts mit ihren Kosten. Änderungen am Alert landen nach dem Speichern automatisch im Panel. „An Twitch senden“ aktualisiert das Panel sofort bei allen Zuschauern.
 - **Bits:** Jeder Effekt mit Bits-Preis wird ein Bits-Produkt (SKU `uel_…`) deiner Erweiterung. Entfernte Effekte laufen bei Twitch automatisch ab.
 - **Kanalpunkte:** Twitch erlaubt Kanalpunkte nur im Chat-Menü, nicht in Erweiterungen. Das Panel zeigt verknüpfte Belohnungen mit Kosten und erklärt den Weg; ausgelöst wird über die bestehende Twitch- oder StreamElements-Anbindung. Ein Alert mit Trigger *Twitch-Panel* greift bei beiden Bezahlarten.
 - **Sicherheit für Zuschauer:** Ist ueLights offline, pausiert oder in der Ruhezeit, sperrt das Panel den Bits-Kauf. Käufe, die ueLights erst nach über 10 Minuten sieht, werden nur protokolliert. Blitze in der Vorschau sind auf 2 pro Sekunde begrenzt.
@@ -38,7 +39,7 @@ Voraussetzung für Bits: Affiliate oder Partner, und in der Twitch-Entwicklerkon
    - Erweiterungsgeheimnis (Base64, unter *Erweiterungsgeheimnisse*)
    - Client-Secret (für Bits)
    - Kanal-ID: kommt automatisch aus der Twitch-Anmeldung in ueLights, sonst eintragen
-6. **Effekte anlegen:** Seite *Panel* → *Neuer Effekt* → Name, Aussehen, Bits-Preis, optional Kanalpunkte-Belohnung → *Alert anlegen* → Licht-Spuren bauen.
+6. **Effekte anbieten:** Im Alert (Trigger Bits oder Kanalpunkte) unter **Twitch-Panel** den Haken setzen, Preis und Aussehen wählen, speichern. Alternativ Seite *Panel* → *Neuer Effekt*.
 7. **Panel aktivieren:** Twitch → *Creator Dashboard → Erweiterungen* → ueLights installieren → als Panel aktivieren.
 8. **Testen:** Solange **Testmodus** an ist, sind die Bits-Produkte „in Entwicklung“ – im Hosted Test kosten Käufe keine echten Bits.
 9. **Live gehen:** *Zur Prüfung einreichen* (Bits-Erweiterungen prüft Twitch immer). Unter *Kanal-Allowlist* nur deinen Kanal eintragen, dann kann niemand sonst sie installieren. Nach der Freigabe **Testmodus in ueLights ausschalten** – erst dann sind die Produkte für Zuschauer kaufbar.

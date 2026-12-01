@@ -17,6 +17,7 @@ import {
   type LiveState,
   type NormalizedEvent,
   type Settings,
+  panelOffers,
 } from '@uelights/shared';
 import { Auth } from './auth.js';
 import { config } from './config.js';
@@ -102,7 +103,7 @@ export async function buildApp() {
     const ev = res.event;
     if (ev.type === 'channelPoints' && ev.reward) {
       const r = ev.reward.trim().toLowerCase();
-      const item = S().twitchPanel.items.find((x) => x.enabled && x.reward && x.reward.trim().toLowerCase() === r);
+      const item = panelOffers(S().twitchPanel.items, store.data.alerts).find((x) => x.enabled && x.reward && x.reward.trim().toLowerCase() === r);
       if (item) {
         ev.panelItem = item.name;
         ev.panelPayment = 'channelPoints';
@@ -140,6 +141,7 @@ export async function buildApp() {
   );
   const panel = new TwitchPanel(
     S,
+    () => store.data.alerts,
     () => twitch.rewards(),
     () => ({ paused: S().safety.paused, quiet: inQuietHours(S().safety.quietHours), busy: !!engine.nowPlaying, queue: engine.queueLength }),
     ingest,
@@ -400,7 +402,7 @@ export async function buildApp() {
     });
   }
 
-  crud<Alert>('alerts', () => store.data.alerts, (v) => (store.data.alerts = v), 'al');
+  crud<Alert>('alerts', () => store.data.alerts, (v) => (store.data.alerts = v), 'al', () => panel.maybeSync());
   crud<Effect>('effects', () => store.data.effects, (v) => (store.data.effects = v), 'fx');
   crud<Group>('groups', () => store.data.groups, (v) => (store.data.groups = v), 'grp');
   crud<Light>('lights', () => store.data.lights, (v) => (store.data.lights = v), 'li', (item, removedId) => {

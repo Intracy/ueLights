@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  PANEL_OFFER_TRIGGERS,
   CONNECTOR_LABELS,
   EVENT_AMOUNT_UNIT,
   EVENT_TYPE_LABELS,
@@ -19,6 +20,7 @@ import { api } from '../api';
 import { useData } from '../data';
 import { Field, Icon, NumberInput, Segmented, Switch, TopBar } from '../ui';
 import { useTrackLabel } from './Alerts';
+import { PanelOfferCard } from './Panel';
 
 export function blankAlert(): Alert {
   return {
@@ -350,6 +352,8 @@ export function AlertBuilder({ id }: { id: string }) {
               </div>
               <Switch checked={draft.conditions.allowTest} onChange={(v) => update({ conditions: { ...draft.conditions, allowTest: v } })} label="Testevents zulassen" />
             </section>
+
+            {PANEL_OFFER_TRIGGERS.includes(draft.trigger) && <PanelOfferCard alert={draft} onChange={(panel) => update({ panel })} />}
 
             {draft.mode === 'tiers' && (
               <section className="card">

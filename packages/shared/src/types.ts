@@ -69,6 +69,8 @@ export interface NormalizedEvent {
   panelItem?: string;
   /** Womit im Panel bezahlt wurde */
   panelPayment?: 'bits' | 'channelPoints';
+  /** Bits-Kauf eines Alert-Angebots: löst genau diesen Alert aus */
+  panelAlertId?: string;
   isTest: boolean;
   /** ISO-Zeitstempel des Ereignisses */
   ts: string;
@@ -269,7 +271,24 @@ export interface Alert {
   overlap: 'exclusive' | 'additive';
   /** Auslösung: wie global eingestellt, immer automatisch oder immer nach manueller Freigabe */
   triggerMode?: 'inherit' | 'auto' | 'manual';
+  /** Im Twitch-Panel zum Kauf anbieten (nur Bits- und Kanalpunkte-Alerts) */
+  panel?: PanelOffer;
 }
+
+/** Angebot eines Alerts im Twitch-Panel */
+export interface PanelOffer {
+  enabled: boolean;
+  /** Name im Panel; leer = Name des Alerts */
+  name: string;
+  description: string;
+  look: EffectKind;
+  colors: string[];
+  /** Preis in Bits (nur Bits-Alerts) */
+  bits?: number;
+}
+
+/** Trigger, deren Alerts im Panel angeboten werden können */
+export const PANEL_OFFER_TRIGGERS: EventType[] = ['cheer', 'channelPoints'];
 
 // ----------------------------- Twitch-Panel --------------------------------
 
@@ -288,6 +307,30 @@ export interface PanelItem {
   /** Verknüpfte Kanalpunkte-Belohnung (Titel wie auf Twitch); leer = keine Kanalpunkte */
   reward?: string;
   enabled: boolean;
+  /** Kommt aus einem Alert (Haken „Im Twitch-Panel anbieten“) – ein Kauf löst genau diesen Alert aus */
+  alertId?: string;
+}
+
+/** Alle Effekte im Panel: eigene Panel-Effekte und Alerts mit Haken „Im Twitch-Panel anbieten“ */
+export function panelOffers(items: PanelItem[], alerts: Alert[]): PanelItem[] {
+  const out = items.slice();
+  for (const a of alerts) {
+    const p = a.panel;
+    if (!p?.enabled || !a.enabled || !PANEL_OFFER_TRIGGERS.includes(a.trigger)) continue;
+    const reward = a.trigger === 'channelPoints' ? a.conditions.reward?.trim() || undefined : undefined;
+    out.push({
+      id: a.id,
+      alertId: a.id,
+      name: (p.name || a.name).trim(),
+      description: p.description,
+      look: p.look,
+      colors: p.colors,
+      bits: a.trigger === 'cheer' ? p.bits : undefined,
+      reward,
+      enabled: true,
+    });
+  }
+  return out;
 }
 
 /** SKU des Bits-Produkts zu einem Panel-Effekt */

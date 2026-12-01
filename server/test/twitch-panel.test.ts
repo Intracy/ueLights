@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { alertMatches, DEFAULT_SETTINGS, panelSku, type Alert, type PanelItem, type Settings } from '@uelights/shared';
+import { alertMatches, DEFAULT_SETTINGS, panelOffers, panelSku, type Alert, type PanelItem, type Settings } from '@uelights/shared';
 import type { NormalizeResult } from '../src/events/normalize.js';
 import { buildCatalog, normalizeTransaction, signExtensionJwt, TwitchPanel } from '../src/sources/twitch-panel.js';
 
@@ -33,7 +33,7 @@ describe('Twitch-Panel: Grundlagen', () => {
         item({ id: 'a4', name: 'Zu teuer', bits: 20_000 }),
       ],
     };
-    const c = buildCatalog(s, new Map([['disco', 5000]]));
+    const c = buildCatalog(s, s.items, new Map([['disco', 5000]]));
     expect(c.items).toEqual([{ i: 'a1', n: 'Regenbogen', k: 'rainbow', c: ['#b794ff'], s: 'uel_a1', b: 100, r: 'Disco', p: 5000 }]);
   });
 
@@ -45,6 +45,36 @@ describe('Twitch-Panel: Grundlagen', () => {
     expect(r.skipReason).toBeUndefined();
     expect(normalizeTransaction(tx, items, 10_000 + 11 * 60_000)!.skipReason).toMatch(/alt/);
     expect(normalizeTransaction({ ...tx, product_data: { sku: 'fremd' } }, items, 12_000)!.skipReason).toMatch(/Unbekannt/);
+  });
+
+  it('Alerts mit Haken „Im Twitch-Panel anbieten“ erscheinen im Panel und lösen genau sich selbst aus', () => {
+    const mk = (p: Partial<Alert>): Alert => ({
+      id: 'x', name: 'Alert', enabled: true, trigger: 'cheer', conditions: { amount: { mode: 'min', min: 1000 }, allowTest: false },
+      mode: 'single', tracks: [], tiers: [], after: 'restore', cooldownMs: 0, overlap: 'exclusive', ...p,
+    });
+    const offer = { enabled: true, name: '', description: 'Blau!', look: 'pulse' as const, colors: ['#0000ff'], bits: 300 };
+    const bits = mk({ id: 'al_bits', name: 'Bits-Glühen', panel: offer });
+    const points = mk({ id: 'al_pts', name: 'Disco', trigger: 'channelPoints', conditions: { amount: { mode: 'any' }, reward: 'Disco', allowTest: false }, panel: { ...offer, bits: 999 } });
+    const off = mk({ id: 'al_off', panel: { ...offer, enabled: false } });
+    const follow = mk({ id: 'al_follow', trigger: 'follow', panel: offer });
+    const items = panelOffers([item({ id: 'eigen', bits: 10 })], [bits, points, off, follow]);
+    expect(items.map((x) => [x.id, x.name, x.bits, x.reward, x.alertId])).toEqual([
+      ['eigen', 'Regenbogen', 10, undefined, undefined],
+      ['al_bits', 'Bits-Glühen', 300, undefined, 'al_bits'],
+      ['al_pts', 'Disco', undefined, 'Disco', 'al_pts'],
+    ]);
+    // Kauf für 300 Bits löst den Alert aus, obwohl er sonst erst ab 1000 Bits greift
+    const tx = { id: 't9', timestamp: new Date(10_000).toISOString(), user_name: 'Lea', broadcaster_id: '42', product_data: { sku: 'uel_al_bits', cost: { amount: 300 } } };
+    const ev = normalizeTransaction(tx, items, 12_000)!.event;
+    expect(ev.panelAlertId).toBe('al_bits');
+    expect(alertMatches(bits, ev)).not.toBeNull();
+    expect(alertMatches(points, ev)).toBeNull();
+    // Stufen: Preis wählt die Stufe, sonst die letzte
+    const tiered = mk({ id: 'al_bits', mode: 'tiers', tiers: [
+      { id: 'a', label: 'klein', amount: { mode: 'range', min: 1, max: 499 }, tracks: [] },
+      { id: 'b', label: 'groß', amount: { mode: 'min', min: 500 }, tracks: [] },
+    ] });
+    expect(alertMatches(tiered, ev)!.tier!.label).toBe('klein');
   });
 
   it('Panel-Alerts greifen bei Bits und bei verknüpften Kanalpunkten', () => {
@@ -147,6 +177,7 @@ describe('Twitch-Panel: Anbindung', () => {
   const make = (seen: string[] = []) =>
     new TwitchPanel(
       () => settings,
+      () => [],
       async () => [{ title: 'Disco', cost: 5000 }],
       () => ({ paused: false, quiet: false, busy: false, queue: 0 }),
       (r) => events.push(r),
