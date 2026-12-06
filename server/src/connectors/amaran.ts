@@ -5,6 +5,8 @@ import { DriverError, normalizeWsUrl, parseObject, type DriverCapabilities, type
 
 interface Waiter {
   action: string;
+  /** Leuchte, für die die Anfrage gilt: die App ordnet Antworten nach Befehl und Leuchte zu */
+  node?: string;
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
   timer: NodeJS.Timeout;
@@ -14,6 +16,38 @@ interface Waiter {
  * Schlüssel aus dem amaran-OpenAPI-Key: 64 Hex-Zeichen oder Base64 mit 32 Byte direkt,
  * sonst SHA-256 des Textes. Ohne Key ein Zufallsschlüssel (ältere Desktop-Versionen prüfen nicht).
  */
+/** Zuletzt bekannter Zustand einer Leuchte (aus Antworten und Ereignissen der App) */
+export interface AmaranState {
+  sleep?: boolean;
+  /** Rohwert der App (0–1000) */
+  intensity?: number;
+  cct?: number;
+  hue?: number;
+  sat?: number;
+  color?: string;
+  /** zuletzt aktiver Modus */
+  mode?: 'cct' | 'hsi' | 'rgb' | 'effect';
+}
+
+/** Schlafzustand aus den verschiedenen Antwortformen lesen (true = aus) */
+export function parseSleep(v: unknown): boolean | undefined {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v !== 0;
+  if (typeof v === 'string') return /^(true|1|sleep|off)$/i.test(v.trim());
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    if ('sleep' in o) return parseSleep(o.sleep);
+    if ('power' in o) return !parseSleep(o.power);
+  }
+  return undefined;
+}
+
+const numOf = (v: unknown): number | undefined => {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
+  return undefined;
+};
+
 export function amaranKeyBytes(apiKey: string): Buffer {
   const k = apiKey.trim();
   if (!k) return crypto.randomBytes(32);
@@ -42,6 +76,7 @@ export function amaranToken(apiKey: string, now = Date.now()): string {
 export class AmaranClient {
   private ws: WebSocket | null = null;
   private waiters = new Map<string, Waiter>();
+  private states = new Map<string, AmaranState>();
   private retryTimer: NodeJS.Timeout | null = null;
   private stopped = true;
   private seq = 0;
@@ -136,6 +171,61 @@ export class AmaranClient {
     ws.on('error', () => undefined);
   }
 
+  /** Bekannten Zustand einer Leuchte (Kopie) */
+  stateOf(node: string): AmaranState {
+    return { ...(this.states.get(node) ?? {}) };
+  }
+
+  /** Zustand aus einer Antwort oder einem Ereignis übernehmen */
+  noteState(node: string | undefined, kind: string, data: unknown): void {
+    if (!node) return;
+    const st = this.states.get(node) ?? {};
+    const o = data && typeof data === 'object' ? (data as Record<string, unknown>) : undefined;
+    switch (kind) {
+      case 'get_sleep':
+      case 'sleep_changed': {
+        const v = parseSleep(data);
+        if (v !== undefined) st.sleep = v;
+        break;
+      }
+      case 'get_intensity':
+      case 'intensity_changed': {
+        const v = numOf(o ? o.intensity : data);
+        if (v !== undefined) st.intensity = v;
+        break;
+      }
+      case 'get_cct':
+      case 'cct_changed':
+        if (o) {
+          if (numOf(o.cct) !== undefined) st.cct = numOf(o.cct);
+          if (numOf(o.intensity) !== undefined) st.intensity = numOf(o.intensity);
+          if (kind === 'cct_changed') st.mode = 'cct';
+        }
+        break;
+      case 'hsi_changed':
+        if (o) {
+          st.hue = numOf(o.hue) ?? st.hue;
+          st.sat = numOf(o.sat) ?? st.sat;
+          if (numOf(o.intensity) !== undefined) st.intensity = numOf(o.intensity);
+          st.mode = 'hsi';
+        }
+        break;
+      case 'rgb_changed':
+        if (o) {
+          if (typeof o.color === 'string') st.color = o.color;
+          if (numOf(o.intensity) !== undefined) st.intensity = numOf(o.intensity);
+          st.mode = 'rgb';
+        }
+        break;
+      case 'effect_changed':
+        st.mode = 'effect';
+        break;
+      default:
+        return;
+    }
+    this.states.set(node, st);
+  }
+
   private onMessage(raw: string): void {
     const msg = parseObject(raw);
     if (!msg) return;
@@ -143,16 +233,23 @@ export class AmaranClient {
       this.protocol = msg.version;
       this.setStatus('ok', this.okDetail());
     }
-    if (msg.type === 'event') return;
+    if (msg.type === 'event') {
+      this.noteState(typeof msg.node_id === 'string' ? msg.node_id : undefined, String(msg.event ?? msg.action ?? ''), msg.data);
+      return;
+    }
     const req = msg.request as Record<string, unknown> | undefined;
     const action = String(msg.action ?? req?.action ?? req?.type ?? (msg.type !== 'response' ? msg.type : '') ?? '');
+    const node = typeof msg.node_id === 'string' ? msg.node_id : typeof req?.node_id === 'string' ? req.node_id : undefined;
     let key = typeof msg.request_id === 'string' && this.waiters.has(msg.request_id) ? msg.request_id : undefined;
-    if (!key) for (const [k, w] of this.waiters) if (w.action === action) { key = k; break; }
+    // Sonst nach Befehl und Leuchte zuordnen (älteste offene Anfrage zuerst)
+    if (!key) for (const [k, w] of this.waiters) if (w.action === action && (!node || !w.node || w.node === node)) { key = k; break; }
+    const ok = Number(msg.code ?? 0) === 0;
+    if (ok) this.noteState(node ?? (key ? this.waiters.get(key)?.node : undefined), action, msg.data);
     if (!key) return;
     const w = this.waiters.get(key)!;
     this.waiters.delete(key);
     clearTimeout(w.timer);
-    if (Number(msg.code ?? 0) !== 0) w.reject(new DriverError(`amaran ${w.action}: ${msg.message ?? msg.msg ?? `Fehler ${msg.code}`}`));
+    if (!ok) w.reject(new DriverError(`amaran ${w.action}: ${msg.message ?? msg.msg ?? `Fehler ${msg.code}`}`));
     else w.resolve(msg.data);
   }
 
@@ -171,7 +268,7 @@ export class AmaranClient {
         this.waiters.delete(requestId);
         reject(new DriverError(`amaran ${action}: keine Antwort`));
       }, timeoutMs);
-      this.waiters.set(requestId, { action, resolve, reject, timer });
+      this.waiters.set(requestId, { action, node: nodeId, resolve, reject, timer });
       ws.send(JSON.stringify(msg));
     });
   }
@@ -271,50 +368,58 @@ export class AmaranDriver implements LightDriver {
     }
   }
 
-  async snapshot(): Promise<unknown> {
-    let sleep: unknown;
-    try {
-      sleep = await this.client.request('get_sleep', this.node);
-    } catch {
-      /* optional */
-    }
-    try {
-      const cfg = (await this.client.request('get_node_config', this.node)) as Record<string, unknown>;
-      return { cfg, sleep };
-    } catch {
-      // Protokoll v2 ohne get_node_config: Weiß und Helligkeit einzeln lesen
-      const cfg: Record<string, unknown> = {};
+  /**
+   * Zustand vor dem Alert: frisch abfragen (nacheinander, die Leuchten verarbeiten etwa 5 Befehle/s)
+   * und mit dem aus Ereignissen bekannten Zustand ergänzen (Farbe lässt sich nicht abfragen).
+   */
+  async snapshot(): Promise<AmaranState> {
+    this.awake = null;
+    const node = this.node;
+    const ask = async (action: string) => {
       try {
-        const i = (await this.client.request('get_intensity', this.node)) as Record<string, unknown>;
-        cfg.intensity = i?.intensity ?? i;
+        const data = await this.client.request(action, node, undefined, 2500);
+        this.client.noteState(node, action, data);
+      } catch {
+        /* nicht jede Version kennt jeden Befehl */
+      }
+    };
+    await ask('get_sleep');
+    await ask('get_intensity');
+    await ask('get_cct');
+    if (this.client.protocol < 2) {
+      try {
+        const cfg = (await this.client.request('get_node_config', node, undefined, 2500)) as Record<string, unknown>;
+        const st = this.client.stateOf(node);
+        if (cfg?.hue !== undefined && cfg?.sat !== undefined) {
+          this.client.noteState(node, 'hsi_changed', { hue: cfg.hue, sat: cfg.sat, intensity: cfg.intensity ?? st.intensity });
+        }
       } catch {
         /* optional */
       }
-      try {
-        const c = (await this.client.request('get_cct', this.node)) as Record<string, unknown>;
-        if (c?.cct !== undefined) cfg.cct = c.cct;
-        if (c?.intensity !== undefined) cfg.intensity = c.intensity;
-      } catch {
-        /* optional */
-      }
-      return { cfg, sleep };
     }
+    const st = this.client.stateOf(node);
+    // Ohne bekannten Modus: Bi-Color-Leuchten und Leuchten mit Farbtemperatur im Weißmodus
+    if (!st.mode && st.cct !== undefined) st.mode = 'cct';
+    return st;
   }
 
+  /** Nach dem Alert: Leuchte wieder einschalten und den vorherigen Zustand setzen */
   async restore(raw: unknown): Promise<void> {
-    const { cfg, sleep } = (raw ?? {}) as { cfg?: Record<string, unknown>; sleep?: unknown };
-    if (!cfg) return;
-    const sleeping =
-      typeof sleep === 'boolean' ? sleep : (sleep as Record<string, unknown>)?.sleep === true || cfg.sleep === true;
-    if (sleeping) return this.off();
-    await this.wake();
-    const intensity = Number(cfg.intensity ?? cfg.brightness);
-    if (cfg.hue !== undefined && cfg.sat !== undefined) {
-      await this.client.request('set_hsi', this.node, { hue: cfg.hue, sat: cfg.sat, intensity: Number.isFinite(intensity) ? intensity : undefined });
-    } else if (cfg.cct !== undefined) {
-      await this.client.request('set_cct', this.node, { cct: cfg.cct, intensity: Number.isFinite(intensity) ? intensity : undefined });
-    } else if (Number.isFinite(intensity)) {
-      await this.client.request('set_intensity', this.node, { intensity });
+    const st = (raw ?? {}) as AmaranState;
+    this.awake = null;
+    if (st.sleep === true) return this.off();
+    const node = this.node;
+    await this.client.request('set_sleep', node, { sleep: false });
+    this.awake = true;
+    const intensity = st.intensity;
+    if (st.mode === 'hsi' && st.hue !== undefined && st.sat !== undefined && this.colorMode() === 'rgb') {
+      await this.client.request('set_hsi', node, { hue: st.hue, sat: st.sat, intensity });
+    } else if (st.mode === 'rgb' && st.color && this.colorMode() === 'rgb') {
+      await this.client.request('set_color', node, { color: st.color, intensity });
+    } else if (st.cct !== undefined) {
+      await this.client.request('set_cct', node, { cct: st.cct, intensity });
+    } else if (intensity !== undefined) {
+      await this.client.request('set_intensity', node, { intensity });
     }
   }
 

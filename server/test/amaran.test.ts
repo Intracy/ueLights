@@ -130,7 +130,7 @@ describe('robust gegen Fehleingaben', () => {
   });
 });
 
-import { AmaranDriver, guessAmaranColor, rgbToCct } from '../src/connectors/amaran.js';
+import { AmaranDriver, guessAmaranColor, parseSleep, rgbToCct } from '../src/connectors/amaran.js';
 import type { Light } from '@uelights/shared';
 
 describe('Bi-Color-Leuchten', () => {
@@ -188,5 +188,82 @@ describe('Bi-Color-Leuchten', () => {
     await d.setColor({ r: 0, g: 0, b: 255 }, 100);
     expect(calls.at(-1)!.action).toBe('set_cct');
     expect(d.colorMode()).toBe('cct');
+  });
+});
+
+describe('Zustand vor und nach dem Alert', () => {
+  /** Nachgebaute Desktop-App: Antworten ohne request_id, nur action + node_id, wie die echte App */
+  const lamps: Record<string, { sleep: boolean; intensity: number; cct: number }> = {
+    PANO: { sleep: false, intensity: 800, cct: 5600 },
+    VERGE: { sleep: false, intensity: 300, cct: 3200 },
+    HALO: { sleep: true, intensity: 500, cct: 4300 },
+  };
+  async function desktop(sent: Array<Record<string, unknown>>) {
+    const wsMod = await import('ws');
+    const srv = new wsMod.WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await new Promise((r) => srv.once('listening', r));
+    srv.on('connection', (ws) => {
+      // Farbe der Pano war per App gesetzt: kommt nur als Ereignis
+      setTimeout(() => ws.send(JSON.stringify({ type: 'event', event: 'hsi_changed', node_id: 'PANO', data: { hue: 280, sat: 90, intensity: 800 } })), 20);
+      ws.on('message', (raw) => {
+        const m = JSON.parse(raw.toString());
+        sent.push(m);
+        const lamp = lamps[m.node_id];
+        const reply = (data: unknown, code = 0) =>
+          // absichtlich verzögert und in umgekehrter Reihenfolge je Leuchte
+          setTimeout(() => ws.send(JSON.stringify({ version: 2, type: 'response', client_id: m.client_id, action: m.action, node_id: m.node_id, code, data })), m.node_id === 'PANO' ? 60 : 10);
+        if (m.action === 'get_protocol_versions') return ws.send(JSON.stringify({ version: 2, type: 'response', action: m.action, code: 0, data: { versions: [2] } }));
+        if (m.action === 'get_sleep') return reply(lamp.sleep);
+        if (m.action === 'get_intensity') return reply(lamp.intensity);
+        if (m.action === 'get_cct') return reply({ cct: lamp.cct, intensity: lamp.intensity });
+        return reply({});
+      });
+    });
+    return { srv, port: (srv.address() as { port: number }).port };
+  }
+  const lightOf = (node: string, name: string) =>
+    ({ id: node, name, connector: 'amaran', config: { nodeId: node }, role: 'deco', enabled: true, restState: { mode: 'snapshot' }, nativeEffects: [] }) as unknown as Light;
+
+  it('liest drei Leuchten gleichzeitig richtig ab und schaltet sie danach wieder in ihren Zustand', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const { srv, port } = await desktop(sent);
+    const c = new AmaranClient(() => ({ ...DEFAULT_SETTINGS.amaran, enabled: true, url: `127.0.0.1:${port}` }), () => undefined);
+    c.restart();
+    for (let i = 0; i < 50 && c.status.state !== 'ok'; i++) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 80));
+    const pano = new AmaranDriver(lightOf('PANO', 'Pano 60C'), c, () => DEFAULT_SETTINGS.amaran);
+    const verge = new AmaranDriver(lightOf('VERGE', 'Verge Max'), c, () => DEFAULT_SETTINGS.amaran);
+    const halo = new AmaranDriver(lightOf('HALO', 'Halo 60x'), c, () => DEFAULT_SETTINGS.amaran);
+
+    const [sp, sv, sh] = await Promise.all([pano.snapshot(), verge.snapshot(), halo.snapshot()]);
+    expect(sp).toMatchObject({ sleep: false, intensity: 800, mode: 'hsi', hue: 280, sat: 90 });
+    expect(sv).toMatchObject({ sleep: false, intensity: 300, cct: 3200, mode: 'cct' });
+    expect(sh).toMatchObject({ sleep: true });
+
+    // Effekt läuft: Leuchten werden dunkel gefahren
+    await Promise.all([pano.setColor({ r: 0, g: 0, b: 0 }, 0), verge.setColor({ r: 0, g: 0, b: 0 }, 0)]);
+    sent.length = 0;
+    await Promise.all([pano.restore(sp), verge.restore(sv), halo.restore(sh)]);
+    const byNode = (n: string) => sent.filter((m) => m.node_id === n).map((m) => [m.action, m.args]);
+    expect(byNode('PANO')).toEqual([
+      ['set_sleep', { sleep: false }],
+      ['set_hsi', { hue: 280, sat: 90, intensity: 800 }],
+    ]);
+    expect(byNode('VERGE')).toEqual([
+      ['set_sleep', { sleep: false }],
+      ['set_cct', { cct: 3200, intensity: 300 }],
+    ]);
+    expect(byNode('HALO')).toEqual([['set_sleep', { sleep: true }]]); // war aus, bleibt aus
+    c.stop();
+    srv.close();
+  });
+
+  it('liest den Schlafzustand in allen Antwortformen', () => {
+    expect(parseSleep(true)).toBe(true);
+    expect(parseSleep(0)).toBe(false);
+    expect(parseSleep({ sleep: 1 })).toBe(true);
+    expect(parseSleep({ power: true })).toBe(false);
+    expect(parseSleep('false')).toBe(false);
+    expect(parseSleep(undefined)).toBeUndefined();
   });
 });
