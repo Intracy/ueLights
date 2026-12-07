@@ -222,7 +222,7 @@ export class Player {
     try {
       const rest = light.restState;
       if (rest.mode === 'snapshot') {
-        if (snapshot !== undefined) await driver.restore(snapshot);
+        if (snapshot !== undefined || driver.restoreWithoutSnapshot) await driver.restore(snapshot);
       } else if (rest.mode === 'off') {
         await driver.off();
       } else if (rest.mode === 'color') {

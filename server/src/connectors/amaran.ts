@@ -325,9 +325,24 @@ export function rgbToCct(c: Rgb, min = 2700, max = 6500): number {
 }
 
 /** Eine amaran-/Aputure-Leuchte über die Desktop-App. */
+const wait = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+
+/** Leuchten verarbeiten etwa einen Befehl je 200 ms */
+const AMARAN_GAP_MS = 200;
+
 export class AmaranDriver implements LightDriver {
   readonly capabilities: DriverCapabilities = { realtime: false, color: true, native: true };
+  /** Nach jedem Effekt aktiv einschalten, auch wenn der Zustand vorher nicht lesbar war */
+  readonly restoreWithoutSnapshot = true;
   private awake: boolean | null = null;
+  /** Farbbefehle: höchstens einer unterwegs, neuere ersetzen ältere (kein Rückstau in der App) */
+  private inflight: Promise<void> | null = null;
+  private pendingColor: { c: Rgb; brightness: number } | null = null;
+  private lastSent = 0;
+  /** zuletzt gelesener Zustand vor einem Alert */
+  private lastSnap: AmaranState | null = null;
+  /** Für Tests verkürzbar */
+  timing = { settleMs: 250, verifyMs: 700, attempts: 3 };
 
   /** im Betrieb gelernt: Leuchte lehnt Farbbefehle ab */
   private learnedCct = false;
@@ -400,27 +415,75 @@ export class AmaranDriver implements LightDriver {
     const st = this.client.stateOf(node);
     // Ohne bekannten Modus: Bi-Color-Leuchten und Leuchten mit Farbtemperatur im Weißmodus
     if (!st.mode && st.cct !== undefined) st.mode = 'cct';
+    if (st.sleep !== undefined || st.intensity !== undefined) this.lastSnap = { ...st };
     return st;
   }
 
-  /** Nach dem Alert: Leuchte wieder einschalten und den vorherigen Zustand setzen */
-  async restore(raw: unknown): Promise<void> {
-    const st = (raw ?? {}) as AmaranState;
-    this.awake = null;
-    if (st.sleep === true) return this.off();
-    const node = this.node;
-    await this.client.request('set_sleep', node, { sleep: false });
-    this.awake = true;
-    const intensity = st.intensity;
-    if (st.mode === 'hsi' && st.hue !== undefined && st.sat !== undefined && this.colorMode() === 'rgb') {
-      await this.client.request('set_hsi', node, { hue: st.hue, sat: st.sat, intensity });
-    } else if (st.mode === 'rgb' && st.color && this.colorMode() === 'rgb') {
-      await this.client.request('set_color', node, { color: st.color, intensity });
-    } else if (st.cct !== undefined) {
-      await this.client.request('set_cct', node, { cct: st.cct, intensity });
-    } else if (intensity !== undefined) {
-      await this.client.request('set_intensity', node, { intensity });
+  /** Einzelner Befehl, Fehler werden gemeldet statt geworfen */
+  private async cmd(action: string, args?: Record<string, unknown>): Promise<boolean> {
+    try {
+      await this.client.request(action, this.node, args, 2500);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      await wait(AMARAN_GAP_MS);
     }
+  }
+
+  /** Zustand setzen (Farbe, Farbtemperatur oder nur Helligkeit) */
+  private async applyState(st: AmaranState, intensity: number): Promise<void> {
+    if (st.mode === 'hsi' && st.hue !== undefined && st.sat !== undefined && this.colorMode() === 'rgb') {
+      await this.cmd('set_hsi', { hue: st.hue, sat: st.sat, intensity });
+    } else if (st.mode === 'rgb' && st.color && this.colorMode() === 'rgb') {
+      await this.cmd('set_color', { color: st.color, intensity });
+    } else if (st.cct !== undefined) {
+      await this.cmd('set_cct', { cct: st.cct, intensity });
+    } else {
+      await this.cmd('set_intensity', { intensity });
+    }
+  }
+
+  /** Leuchtet die Leuchte wieder? Unbekannt zählt als ja (nicht jede Version kann das abfragen) */
+  private async isOn(intensity: number): Promise<boolean> {
+    try {
+      const sl = parseSleep(await this.client.request('get_sleep', this.node, undefined, 2000));
+      if (sl === true) return false;
+      const raw = await this.client.request('get_intensity', this.node, undefined, 2000);
+      const now = numOf(raw && typeof raw === 'object' ? (raw as Record<string, unknown>).intensity : raw);
+      if (now !== undefined && Math.abs(now - intensity) > Math.max(30, intensity * 0.1)) return false;
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Nach dem Alert: Leuchte aktiv einschalten (wie ein Stream-Deck-Knopf), vorherigen Zustand setzen,
+   * Ergebnis prüfen und notfalls wiederholen. War sie vorher aus, wird sie ausgeschaltet.
+   */
+  async restore(raw: unknown): Promise<void> {
+    const st: AmaranState = (raw as AmaranState | undefined) ?? this.lastSnap ?? {};
+    await this.settle();
+    await wait(this.timing.settleMs);
+    this.awake = null;
+    if (st.sleep === true) {
+      await this.cmd('set_sleep', { sleep: true });
+      this.awake = false;
+      return;
+    }
+    // Unbekannte Helligkeit: zuletzt bekannte, sonst die Hälfte (nie dunkel lassen)
+    const intensity = st.intensity && st.intensity > 0 ? st.intensity : this.lastSnap?.intensity || Math.round(this.getSettings().intensityScale / 2);
+    for (let attempt = 1; attempt <= this.timing.attempts; attempt++) {
+      await this.cmd('set_sleep', { sleep: false });
+      await this.applyState(st, intensity);
+      await wait(this.timing.verifyMs);
+      if (await this.isOn(intensity)) {
+        this.awake = true;
+        return;
+      }
+    }
+    throw new DriverError('Leuchte ließ sich nach dem Effekt nicht wieder einschalten – läuft die amaran-App und ist die Leuchte verbunden?');
   }
 
   private async wake(): Promise<void> {
@@ -430,6 +493,34 @@ export class AmaranDriver implements LightDriver {
   }
 
   async setColor(c: Rgb, brightness: number): Promise<void> {
+    this.pendingColor = { c, brightness };
+    if (this.inflight) return this.inflight;
+    const run = (async () => {
+      while (this.pendingColor) {
+        const p = this.pendingColor;
+        this.pendingColor = null;
+        await wait(AMARAN_GAP_MS - (Date.now() - this.lastSent));
+        try {
+          await this.sendColor(p.c, p.brightness);
+        } finally {
+          this.lastSent = Date.now();
+        }
+      }
+    })();
+    this.inflight = run.finally(() => {
+      this.inflight = null;
+    });
+    return this.inflight;
+  }
+
+  /** Warten, bis alle Farbbefehle bei der App angekommen sind, und Reste verwerfen */
+  private async settle(): Promise<void> {
+    this.pendingColor = null;
+    await this.inflight?.catch(() => undefined);
+    await wait(AMARAN_GAP_MS - (Date.now() - this.lastSent));
+  }
+
+  private async sendColor(c: Rgb, brightness: number): Promise<void> {
     await this.wake();
     const intensity = this.scaleIntensity(brightness);
     if (this.colorMode() === 'cct') {
@@ -480,6 +571,7 @@ export class AmaranDriver implements LightDriver {
   }
 
   async playNative(n: NativeEffect): Promise<void> {
+    await this.settle();
     await this.wake();
     const s = this.getSettings();
     if (n.kind === 'effect') {
@@ -494,6 +586,7 @@ export class AmaranDriver implements LightDriver {
   }
 
   async off(): Promise<void> {
+    await this.settle();
     await this.client.request('set_sleep', this.node, { sleep: true });
     this.awake = false;
   }
