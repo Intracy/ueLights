@@ -239,7 +239,9 @@ export type EffectRef =
   /** Farbe aus der Chat-Nachricht / Kanalpunkte-Eingabe lesen */
   | { type: 'eventColor'; fallback: string; brightness: number }
   /** Effekt direkt im Block gebaut (nicht in der Bibliothek) */
-  | { type: 'inline'; effect: Effect };
+  | { type: 'inline'; effect: Effect }
+  /** Shortcut (Quickshot) der amaran-Desktop-App auslösen; gilt für alle Leuchten des Shortcuts */
+  | { type: 'amaranShortcut'; quickshotId: string; name: string };
 
 export type TrackTarget = { kind: 'light'; lightId: string } | { kind: 'group'; groupId: string };
 
@@ -314,6 +316,10 @@ export interface Settings {
     intensityScale: number;
     presetCommand: string;
     sceneCommand: string;
+    /** Nach einem Alert: vorherigen Zustand je Leuchte wiederherstellen oder einen Shortcut der App auslösen */
+    afterAlert: 'restore' | 'shortcut';
+    afterShortcutId: string;
+    afterShortcutName: string;
   };
   twitch: {
     enabled: boolean;
@@ -378,6 +384,9 @@ export const DEFAULT_SETTINGS: Settings = {
     intensityScale: 1000,
     presetCommand: 'set_preset',
     sceneCommand: 'set_scene',
+    afterAlert: 'restore',
+    afterShortcutId: '',
+    afterShortcutName: '',
   },
   twitch: {
     enabled: false,

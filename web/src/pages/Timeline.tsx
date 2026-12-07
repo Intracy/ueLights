@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   CONNECTOR_LABELS,
   defaultEffect,
@@ -11,6 +11,7 @@ import {
   type Light,
   type Track,
 } from '@uelights/shared';
+import { api } from '../api';
 import { useData } from '../data';
 import { EffectFields, useClock } from '../effectFields';
 import { EffectPreview, Field, Icon, NumberInput, Segmented } from '../ui';
@@ -19,7 +20,7 @@ const SNAP = 100;
 const MIN_BLOCK = 100;
 const DEFAULT_BLOCK = 2000;
 
-type Source = 'library' | 'custom' | 'native' | 'chat';
+type Source = 'library' | 'custom' | 'native' | 'chat' | 'shortcut';
 
 const laneKey = (t: Track['target']) => (t.kind === 'light' ? `l:${t.lightId}` : `g:${t.groupId}`);
 const fmt = (ms: number) => (ms / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 });
@@ -64,6 +65,7 @@ export function Timeline({
       return e ? effectiveDuration(e, undefined) : 5000;
     }
     if (t.effect.type === 'inline') return t.effect.effect.durationMs || 4000;
+    if (t.effect.type === 'amaranShortcut') return 2000;
     return t.effect.type === 'eventColor' ? 8000 : 5000;
   };
   const end = (t: Track) => t.offsetMs + blockDur(t);
@@ -189,6 +191,7 @@ export function Timeline({
 
   // ------------------------------------------------------------ Darstellung
   const effectOf = (tr: Track): Effect | null => {
+    if (tr.effect.type === 'amaranShortcut' || tr.effect.type === 'native') return null;
     if (tr.effect.type === 'own') {
       const id = tr.effect.effectId;
       return effects.find((e) => e.id === id) ?? null;
@@ -201,6 +204,7 @@ export function Timeline({
     if (tr.effect.type === 'own') return effectOf(tr)?.name ?? 'Effekt fehlt';
     if (tr.effect.type === 'inline') return tr.effect.effect.name || 'Eigener Effekt';
     if (tr.effect.type === 'eventColor') return 'Farbe aus Chat';
+    if (tr.effect.type === 'amaranShortcut') return `Shortcut: ${tr.effect.name}`;
     const nid = tr.effect.nativeId;
     for (const l of lights) {
       const n = l.nativeEffects.find((x) => x.id === nid);
@@ -209,6 +213,7 @@ export function Timeline({
     return 'Hersteller-Effekt';
   };
   const blockBg = (tr: Track): string => {
+    if (tr.effect.type === 'amaranShortcut') return 'linear-gradient(90deg, #f5a623cc, #f7c96bcc)';
     const e = effectOf(tr);
     if (!e) return 'repeating-linear-gradient(135deg, var(--surface-high) 0 8px, var(--surface-highest, #2a2440) 8px 16px)';
     const cols = e.kind === 'sequence' ? (e.steps ?? []).map((s) => (s.brightness > 0 ? s.color : '#000000')) : e.kind === 'rainbow' ? ['#ff3b3b', '#ffd23b', '#3bff6a', '#3bb4ff', '#b03bff'] : e.colors;
@@ -342,6 +347,7 @@ export function Timeline({
                         <span className="tl-handle left" onPointerDown={(ev) => startDrag(ev, tr, 'left')} />
                         <span className="tl-label">
                           {tr.effect.type === 'native' && <Icon name="auto_awesome" style={{ fontSize: 14 }} />}
+                          {tr.effect.type === 'amaranShortcut' && <Icon name="bolt" style={{ fontSize: 14 }} />}
                           {nameOf(tr)}
                           <span className="tl-dur">{fmt(d)} s</span>
                         </span>
@@ -429,7 +435,31 @@ function BlockInspector({
   const { lights, effects, settings } = useData();
   const light = track.target.kind === 'light' ? lights.find((l) => l.id === (track.target as { lightId: string }).lightId) : undefined;
   const natives = light?.nativeEffects ?? [];
-  const source: Source = track.effect.type === 'own' ? 'library' : track.effect.type === 'inline' ? 'custom' : track.effect.type === 'native' ? 'native' : 'chat';
+  const source: Source =
+    track.effect.type === 'own'
+      ? 'library'
+      : track.effect.type === 'inline'
+        ? 'custom'
+        : track.effect.type === 'native'
+          ? 'native'
+          : track.effect.type === 'amaranShortcut'
+            ? 'shortcut'
+            : 'chat';
+  const { groups } = useData();
+  // amaran-Shortcuts nur auf Spuren mit amaran-Leuchten
+  const isAmaran =
+    track.target.kind === 'light'
+      ? light?.connector === 'amaran'
+      : (groups.find((g) => g.id === (track.target as { groupId: string }).groupId)?.lightIds ?? []).some((id) => lights.find((l) => l.id === id)?.connector === 'amaran');
+  const [shortcuts, setShortcuts] = useState<Array<{ id: string; name: string }> | null>(null);
+  const [scErr, setScErr] = useState('');
+  useEffect(() => {
+    if (!isAmaran) return;
+    api
+      .get<Array<{ id: string; name: string }>>('/api/amaran/shortcuts')
+      .then(setShortcuts)
+      .catch((e) => setScErr((e as Error).message));
+  }, [isAmaran]);
 
   const { prevEnd, nextStart } = gap;
 
@@ -443,6 +473,10 @@ function BlockInspector({
     }
     if (s === 'native' && natives[0]) onChange({ effect: { type: 'native', nativeId: natives[0].id } });
     if (s === 'chat') onChange({ effect: { type: 'eventColor', fallback: '#b794ff', brightness: 100 } });
+    if (s === 'shortcut') {
+      const first = shortcuts?.[0];
+      onChange({ effect: { type: 'amaranShortcut', quickshotId: first?.id ?? '', name: first?.name ?? 'Shortcut' }, durationMs: duration });
+    }
   };
 
   const inline = track.effect.type === 'inline' ? track.effect.effect : null;
@@ -497,6 +531,7 @@ function BlockInspector({
           { value: 'library', label: 'Effekt aus Bibliothek' },
           { value: 'custom', label: 'Eigener Effekt' },
           ...(natives.length ? [{ value: 'native' as const, label: 'Hersteller-Effekt' }] : []),
+          ...(isAmaran ? [{ value: 'shortcut' as const, label: 'amaran-Shortcut' }] : []),
           { value: 'chat', label: 'Farbe aus Chat' },
         ]}
       />
@@ -546,6 +581,28 @@ function BlockInspector({
             {natives.map((n) => (
               <option key={n.id} value={n.id}>
                 {n.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+
+      {source === 'shortcut' && track.effect.type === 'amaranShortcut' && (
+        <Field
+          label="Shortcut der amaran-App"
+          compact
+          hint={scErr || 'Wird zu Beginn des Blocks ausgelöst und gilt für alle Leuchten, die im Shortcut gespeichert sind. Die Blocklänge ist die Wartezeit bis zum nächsten Block.'}
+        >
+          <select
+            value={track.effect.quickshotId}
+            onChange={(e) => onChange({ effect: { type: 'amaranShortcut', quickshotId: e.target.value, name: shortcuts?.find((q) => q.id === e.target.value)?.name ?? e.target.value } })}
+          >
+            {!shortcuts?.some((q) => q.id === (track.effect as { quickshotId: string }).quickshotId) && (
+              <option value={track.effect.quickshotId}>{track.effect.name || '– Shortcut wählen –'}</option>
+            )}
+            {shortcuts?.map((q) => (
+              <option key={q.id} value={q.id}>
+                {q.name}
               </option>
             ))}
           </select>

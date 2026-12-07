@@ -19,6 +19,7 @@ export function useTrackLabel() {
       }
       if (t.effect.type === 'eventColor') return 'Farbe aus Nachricht';
       if (t.effect.type === 'inline') return t.effect.effect.name || 'Eigener Effekt';
+      if (t.effect.type === 'amaranShortcut') return `Shortcut: ${t.effect.name}`;
       const nativeId = t.effect.nativeId;
       for (const l of lights) {
         const n = l.nativeEffects.find((x) => x.id === nativeId);

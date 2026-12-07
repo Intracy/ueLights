@@ -171,6 +171,38 @@ export class AmaranClient {
     ws.on('error', () => undefined);
   }
 
+  private lastShortcut = { id: '', at: 0 };
+
+  /** Shortcuts (Quickshots) der App */
+  async shortcuts(): Promise<Array<{ id: string; name: string }>> {
+    const data = await this.request('get_quickshot_list');
+    const list = Array.isArray(data) ? data : ((data as Record<string, unknown>)?.list as unknown[]) ?? ((data as Record<string, unknown>)?.quickshots as unknown[]) ?? [];
+    return (list as Array<Record<string, unknown> | string>)
+      .map((q) =>
+        typeof q === 'object'
+          ? { id: String(q.id ?? q.quickshot_id ?? ''), name: String(q.name ?? q.title ?? q.id ?? q.quickshot_id ?? 'Shortcut') }
+          : { id: String(q), name: String(q) },
+      )
+      .filter((q) => q.id);
+  }
+
+  /**
+   * Shortcut auslösen. Gleiche Shortcuts innerhalb von 1 s nur einmal (mehrere Leuchten eines Blocks),
+   * bei Fehlern ein zweiter Versuch.
+   */
+  async applyShortcut(id: string): Promise<void> {
+    if (!id) throw new DriverError('Kein amaran-Shortcut gewählt');
+    const now = Date.now();
+    if (this.lastShortcut.id === id && now - this.lastShortcut.at < 1000) return;
+    this.lastShortcut = { id, at: now };
+    try {
+      await this.request('set_quickshot', undefined, { quickshot_id: id });
+    } catch {
+      await new Promise((r) => setTimeout(r, 400));
+      await this.request('set_quickshot', undefined, { quickshot_id: id });
+    }
+  }
+
   /** Bekannten Zustand einer Leuchte (Kopie) */
   stateOf(node: string): AmaranState {
     return { ...(this.states.get(node) ?? {}) };
@@ -513,8 +545,15 @@ export class AmaranDriver implements LightDriver {
     return this.inflight;
   }
 
+  /** Shortcut der App auslösen, nachdem offene Farbbefehle abgearbeitet sind */
+  async playShortcut(id: string): Promise<void> {
+    await this.settle();
+    this.awake = null;
+    await this.client.applyShortcut(id);
+  }
+
   /** Warten, bis alle Farbbefehle bei der App angekommen sind, und Reste verwerfen */
-  private async settle(): Promise<void> {
+  async settle(): Promise<void> {
     this.pendingColor = null;
     await this.inflight?.catch(() => undefined);
     await wait(AMARAN_GAP_MS - (Date.now() - this.lastSent));
@@ -579,7 +618,7 @@ export class AmaranDriver implements LightDriver {
     } else if (n.kind === 'preset') {
       await this.client.request(s.presetCommand, this.node, { preset_id: n.data?.presetId });
     } else if (n.kind === 'quickshot') {
-      await this.client.request('set_quickshot', undefined, { quickshot_id: n.data?.quickshotId });
+      await this.client.applyShortcut(String(n.data?.quickshotId ?? ''));
     } else if (n.kind === 'scene') {
       await this.client.request(s.sceneCommand, undefined, { scene_id: n.data?.sceneId });
     }
