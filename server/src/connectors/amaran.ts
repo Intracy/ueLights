@@ -5,8 +5,6 @@ import { DriverError, normalizeWsUrl, parseObject, type DriverCapabilities, type
 
 interface Waiter {
   action: string;
-  /** Leuchte, für die die Anfrage gilt: die App ordnet Antworten nach Befehl und Leuchte zu */
-  node?: string;
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
   timer: NodeJS.Timeout;
@@ -16,38 +14,6 @@ interface Waiter {
  * Schlüssel aus dem amaran-OpenAPI-Key: 64 Hex-Zeichen oder Base64 mit 32 Byte direkt,
  * sonst SHA-256 des Textes. Ohne Key ein Zufallsschlüssel (ältere Desktop-Versionen prüfen nicht).
  */
-/** Zuletzt bekannter Zustand einer Leuchte (aus Antworten und Ereignissen der App) */
-export interface AmaranState {
-  sleep?: boolean;
-  /** Rohwert der App (0–1000) */
-  intensity?: number;
-  cct?: number;
-  hue?: number;
-  sat?: number;
-  color?: string;
-  /** zuletzt aktiver Modus */
-  mode?: 'cct' | 'hsi' | 'rgb' | 'effect';
-}
-
-/** Schlafzustand aus den verschiedenen Antwortformen lesen (true = aus) */
-export function parseSleep(v: unknown): boolean | undefined {
-  if (typeof v === 'boolean') return v;
-  if (typeof v === 'number') return v !== 0;
-  if (typeof v === 'string') return /^(true|1|sleep|off)$/i.test(v.trim());
-  if (v && typeof v === 'object') {
-    const o = v as Record<string, unknown>;
-    if ('sleep' in o) return parseSleep(o.sleep);
-    if ('power' in o) return !parseSleep(o.power);
-  }
-  return undefined;
-}
-
-const numOf = (v: unknown): number | undefined => {
-  if (typeof v === 'number' && Number.isFinite(v)) return v;
-  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
-  return undefined;
-};
-
 export function amaranKeyBytes(apiKey: string): Buffer {
   const k = apiKey.trim();
   if (!k) return crypto.randomBytes(32);
@@ -76,7 +42,6 @@ export function amaranToken(apiKey: string, now = Date.now()): string {
 export class AmaranClient {
   private ws: WebSocket | null = null;
   private waiters = new Map<string, Waiter>();
-  private states = new Map<string, AmaranState>();
   private retryTimer: NodeJS.Timeout | null = null;
   private stopped = true;
   private seq = 0;
@@ -171,93 +136,6 @@ export class AmaranClient {
     ws.on('error', () => undefined);
   }
 
-  private lastShortcut = { id: '', at: 0 };
-
-  /** Shortcuts (Quickshots) der App */
-  async shortcuts(): Promise<Array<{ id: string; name: string }>> {
-    const data = await this.request('get_quickshot_list');
-    const list = Array.isArray(data) ? data : ((data as Record<string, unknown>)?.list as unknown[]) ?? ((data as Record<string, unknown>)?.quickshots as unknown[]) ?? [];
-    return (list as Array<Record<string, unknown> | string>)
-      .map((q) =>
-        typeof q === 'object'
-          ? { id: String(q.id ?? q.quickshot_id ?? ''), name: String(q.name ?? q.title ?? q.id ?? q.quickshot_id ?? 'Shortcut') }
-          : { id: String(q), name: String(q) },
-      )
-      .filter((q) => q.id);
-  }
-
-  /**
-   * Shortcut auslösen. Gleiche Shortcuts innerhalb von 1 s nur einmal (mehrere Leuchten eines Blocks),
-   * bei Fehlern ein zweiter Versuch.
-   */
-  async applyShortcut(id: string): Promise<void> {
-    if (!id) throw new DriverError('Kein amaran-Shortcut gewählt');
-    const now = Date.now();
-    if (this.lastShortcut.id === id && now - this.lastShortcut.at < 1000) return;
-    this.lastShortcut = { id, at: now };
-    try {
-      await this.request('set_quickshot', undefined, { quickshot_id: id });
-    } catch {
-      await new Promise((r) => setTimeout(r, 400));
-      await this.request('set_quickshot', undefined, { quickshot_id: id });
-    }
-  }
-
-  /** Bekannten Zustand einer Leuchte (Kopie) */
-  stateOf(node: string): AmaranState {
-    return { ...(this.states.get(node) ?? {}) };
-  }
-
-  /** Zustand aus einer Antwort oder einem Ereignis übernehmen */
-  noteState(node: string | undefined, kind: string, data: unknown): void {
-    if (!node) return;
-    const st = this.states.get(node) ?? {};
-    const o = data && typeof data === 'object' ? (data as Record<string, unknown>) : undefined;
-    switch (kind) {
-      case 'get_sleep':
-      case 'sleep_changed': {
-        const v = parseSleep(data);
-        if (v !== undefined) st.sleep = v;
-        break;
-      }
-      case 'get_intensity':
-      case 'intensity_changed': {
-        const v = numOf(o ? o.intensity : data);
-        if (v !== undefined) st.intensity = v;
-        break;
-      }
-      case 'get_cct':
-      case 'cct_changed':
-        if (o) {
-          if (numOf(o.cct) !== undefined) st.cct = numOf(o.cct);
-          if (numOf(o.intensity) !== undefined) st.intensity = numOf(o.intensity);
-          if (kind === 'cct_changed') st.mode = 'cct';
-        }
-        break;
-      case 'hsi_changed':
-        if (o) {
-          st.hue = numOf(o.hue) ?? st.hue;
-          st.sat = numOf(o.sat) ?? st.sat;
-          if (numOf(o.intensity) !== undefined) st.intensity = numOf(o.intensity);
-          st.mode = 'hsi';
-        }
-        break;
-      case 'rgb_changed':
-        if (o) {
-          if (typeof o.color === 'string') st.color = o.color;
-          if (numOf(o.intensity) !== undefined) st.intensity = numOf(o.intensity);
-          st.mode = 'rgb';
-        }
-        break;
-      case 'effect_changed':
-        st.mode = 'effect';
-        break;
-      default:
-        return;
-    }
-    this.states.set(node, st);
-  }
-
   private onMessage(raw: string): void {
     const msg = parseObject(raw);
     if (!msg) return;
@@ -265,23 +143,16 @@ export class AmaranClient {
       this.protocol = msg.version;
       this.setStatus('ok', this.okDetail());
     }
-    if (msg.type === 'event') {
-      this.noteState(typeof msg.node_id === 'string' ? msg.node_id : undefined, String(msg.event ?? msg.action ?? ''), msg.data);
-      return;
-    }
+    if (msg.type === 'event') return;
     const req = msg.request as Record<string, unknown> | undefined;
     const action = String(msg.action ?? req?.action ?? req?.type ?? (msg.type !== 'response' ? msg.type : '') ?? '');
-    const node = typeof msg.node_id === 'string' ? msg.node_id : typeof req?.node_id === 'string' ? req.node_id : undefined;
     let key = typeof msg.request_id === 'string' && this.waiters.has(msg.request_id) ? msg.request_id : undefined;
-    // Sonst nach Befehl und Leuchte zuordnen (älteste offene Anfrage zuerst)
-    if (!key) for (const [k, w] of this.waiters) if (w.action === action && (!node || !w.node || w.node === node)) { key = k; break; }
-    const ok = Number(msg.code ?? 0) === 0;
-    if (ok) this.noteState(node ?? (key ? this.waiters.get(key)?.node : undefined), action, msg.data);
+    if (!key) for (const [k, w] of this.waiters) if (w.action === action) { key = k; break; }
     if (!key) return;
     const w = this.waiters.get(key)!;
     this.waiters.delete(key);
     clearTimeout(w.timer);
-    if (!ok) w.reject(new DriverError(`amaran ${w.action}: ${msg.message ?? msg.msg ?? `Fehler ${msg.code}`}`));
+    if (Number(msg.code ?? 0) !== 0) w.reject(new DriverError(`amaran ${w.action}: ${msg.message ?? msg.msg ?? `Fehler ${msg.code}`}`));
     else w.resolve(msg.data);
   }
 
@@ -300,7 +171,7 @@ export class AmaranClient {
         this.waiters.delete(requestId);
         reject(new DriverError(`amaran ${action}: keine Antwort`));
       }, timeoutMs);
-      this.waiters.set(requestId, { action, node: nodeId, resolve, reject, timer });
+      this.waiters.set(requestId, { action, resolve, reject, timer });
       ws.send(JSON.stringify(msg));
     });
   }
@@ -357,24 +228,9 @@ export function rgbToCct(c: Rgb, min = 2700, max = 6500): number {
 }
 
 /** Eine amaran-/Aputure-Leuchte über die Desktop-App. */
-const wait = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
-
-/** Leuchten verarbeiten etwa einen Befehl je 200 ms */
-const AMARAN_GAP_MS = 200;
-
 export class AmaranDriver implements LightDriver {
   readonly capabilities: DriverCapabilities = { realtime: false, color: true, native: true };
-  /** Nach jedem Effekt aktiv einschalten, auch wenn der Zustand vorher nicht lesbar war */
-  readonly restoreWithoutSnapshot = true;
   private awake: boolean | null = null;
-  /** Farbbefehle: höchstens einer unterwegs, neuere ersetzen ältere (kein Rückstau in der App) */
-  private inflight: Promise<void> | null = null;
-  private pendingColor: { c: Rgb; brightness: number } | null = null;
-  private lastSent = 0;
-  /** zuletzt gelesener Zustand vor einem Alert */
-  private lastSnap: AmaranState | null = null;
-  /** Für Tests verkürzbar */
-  timing = { settleMs: 250, verifyMs: 700, attempts: 3 };
 
   /** im Betrieb gelernt: Leuchte lehnt Farbbefehle ab */
   private learnedCct = false;
@@ -415,107 +271,51 @@ export class AmaranDriver implements LightDriver {
     }
   }
 
-  /**
-   * Zustand vor dem Alert: frisch abfragen (nacheinander, die Leuchten verarbeiten etwa 5 Befehle/s)
-   * und mit dem aus Ereignissen bekannten Zustand ergänzen (Farbe lässt sich nicht abfragen).
-   */
-  async snapshot(): Promise<AmaranState> {
-    this.awake = null;
-    const node = this.node;
-    const ask = async (action: string) => {
+  async snapshot(): Promise<unknown> {
+    let sleep: unknown;
+    try {
+      sleep = await this.client.request('get_sleep', this.node);
+    } catch {
+      /* optional */
+    }
+    try {
+      const cfg = (await this.client.request('get_node_config', this.node)) as Record<string, unknown>;
+      return { cfg, sleep };
+    } catch {
+      // Protokoll v2 ohne get_node_config: Weiß und Helligkeit einzeln lesen
+      const cfg: Record<string, unknown> = {};
       try {
-        const data = await this.client.request(action, node, undefined, 2500);
-        this.client.noteState(node, action, data);
-      } catch {
-        /* nicht jede Version kennt jeden Befehl */
-      }
-    };
-    await ask('get_sleep');
-    await ask('get_intensity');
-    await ask('get_cct');
-    if (this.client.protocol < 2) {
-      try {
-        const cfg = (await this.client.request('get_node_config', node, undefined, 2500)) as Record<string, unknown>;
-        const st = this.client.stateOf(node);
-        if (cfg?.hue !== undefined && cfg?.sat !== undefined) {
-          this.client.noteState(node, 'hsi_changed', { hue: cfg.hue, sat: cfg.sat, intensity: cfg.intensity ?? st.intensity });
-        }
+        const i = (await this.client.request('get_intensity', this.node)) as Record<string, unknown>;
+        cfg.intensity = i?.intensity ?? i;
       } catch {
         /* optional */
       }
-    }
-    const st = this.client.stateOf(node);
-    // Ohne bekannten Modus: Bi-Color-Leuchten und Leuchten mit Farbtemperatur im Weißmodus
-    if (!st.mode && st.cct !== undefined) st.mode = 'cct';
-    if (st.sleep !== undefined || st.intensity !== undefined) this.lastSnap = { ...st };
-    return st;
-  }
-
-  /** Einzelner Befehl, Fehler werden gemeldet statt geworfen */
-  private async cmd(action: string, args?: Record<string, unknown>): Promise<boolean> {
-    try {
-      await this.client.request(action, this.node, args, 2500);
-      return true;
-    } catch {
-      return false;
-    } finally {
-      await wait(AMARAN_GAP_MS);
-    }
-  }
-
-  /** Zustand setzen (Farbe, Farbtemperatur oder nur Helligkeit) */
-  private async applyState(st: AmaranState, intensity: number): Promise<void> {
-    if (st.mode === 'hsi' && st.hue !== undefined && st.sat !== undefined && this.colorMode() === 'rgb') {
-      await this.cmd('set_hsi', { hue: st.hue, sat: st.sat, intensity });
-    } else if (st.mode === 'rgb' && st.color && this.colorMode() === 'rgb') {
-      await this.cmd('set_color', { color: st.color, intensity });
-    } else if (st.cct !== undefined) {
-      await this.cmd('set_cct', { cct: st.cct, intensity });
-    } else {
-      await this.cmd('set_intensity', { intensity });
-    }
-  }
-
-  /** Leuchtet die Leuchte wieder? Unbekannt zählt als ja (nicht jede Version kann das abfragen) */
-  private async isOn(intensity: number): Promise<boolean> {
-    try {
-      const sl = parseSleep(await this.client.request('get_sleep', this.node, undefined, 2000));
-      if (sl === true) return false;
-      const raw = await this.client.request('get_intensity', this.node, undefined, 2000);
-      const now = numOf(raw && typeof raw === 'object' ? (raw as Record<string, unknown>).intensity : raw);
-      if (now !== undefined && Math.abs(now - intensity) > Math.max(30, intensity * 0.1)) return false;
-      return true;
-    } catch {
-      return true;
-    }
-  }
-
-  /**
-   * Nach dem Alert: Leuchte aktiv einschalten (wie ein Stream-Deck-Knopf), vorherigen Zustand setzen,
-   * Ergebnis prüfen und notfalls wiederholen. War sie vorher aus, wird sie ausgeschaltet.
-   */
-  async restore(raw: unknown): Promise<void> {
-    const st: AmaranState = (raw as AmaranState | undefined) ?? this.lastSnap ?? {};
-    await this.settle();
-    await wait(this.timing.settleMs);
-    this.awake = null;
-    if (st.sleep === true) {
-      await this.cmd('set_sleep', { sleep: true });
-      this.awake = false;
-      return;
-    }
-    // Unbekannte Helligkeit: zuletzt bekannte, sonst die Hälfte (nie dunkel lassen)
-    const intensity = st.intensity && st.intensity > 0 ? st.intensity : this.lastSnap?.intensity || Math.round(this.getSettings().intensityScale / 2);
-    for (let attempt = 1; attempt <= this.timing.attempts; attempt++) {
-      await this.cmd('set_sleep', { sleep: false });
-      await this.applyState(st, intensity);
-      await wait(this.timing.verifyMs);
-      if (await this.isOn(intensity)) {
-        this.awake = true;
-        return;
+      try {
+        const c = (await this.client.request('get_cct', this.node)) as Record<string, unknown>;
+        if (c?.cct !== undefined) cfg.cct = c.cct;
+        if (c?.intensity !== undefined) cfg.intensity = c.intensity;
+      } catch {
+        /* optional */
       }
+      return { cfg, sleep };
     }
-    throw new DriverError('Leuchte ließ sich nach dem Effekt nicht wieder einschalten – läuft die amaran-App und ist die Leuchte verbunden?');
+  }
+
+  async restore(raw: unknown): Promise<void> {
+    const { cfg, sleep } = (raw ?? {}) as { cfg?: Record<string, unknown>; sleep?: unknown };
+    if (!cfg) return;
+    const sleeping =
+      typeof sleep === 'boolean' ? sleep : (sleep as Record<string, unknown>)?.sleep === true || cfg.sleep === true;
+    if (sleeping) return this.off();
+    await this.wake();
+    const intensity = Number(cfg.intensity ?? cfg.brightness);
+    if (cfg.hue !== undefined && cfg.sat !== undefined) {
+      await this.client.request('set_hsi', this.node, { hue: cfg.hue, sat: cfg.sat, intensity: Number.isFinite(intensity) ? intensity : undefined });
+    } else if (cfg.cct !== undefined) {
+      await this.client.request('set_cct', this.node, { cct: cfg.cct, intensity: Number.isFinite(intensity) ? intensity : undefined });
+    } else if (Number.isFinite(intensity)) {
+      await this.client.request('set_intensity', this.node, { intensity });
+    }
   }
 
   private async wake(): Promise<void> {
@@ -525,41 +325,6 @@ export class AmaranDriver implements LightDriver {
   }
 
   async setColor(c: Rgb, brightness: number): Promise<void> {
-    this.pendingColor = { c, brightness };
-    if (this.inflight) return this.inflight;
-    const run = (async () => {
-      while (this.pendingColor) {
-        const p = this.pendingColor;
-        this.pendingColor = null;
-        await wait(AMARAN_GAP_MS - (Date.now() - this.lastSent));
-        try {
-          await this.sendColor(p.c, p.brightness);
-        } finally {
-          this.lastSent = Date.now();
-        }
-      }
-    })();
-    this.inflight = run.finally(() => {
-      this.inflight = null;
-    });
-    return this.inflight;
-  }
-
-  /** Shortcut der App auslösen, nachdem offene Farbbefehle abgearbeitet sind */
-  async playShortcut(id: string): Promise<void> {
-    await this.settle();
-    this.awake = null;
-    await this.client.applyShortcut(id);
-  }
-
-  /** Warten, bis alle Farbbefehle bei der App angekommen sind, und Reste verwerfen */
-  async settle(): Promise<void> {
-    this.pendingColor = null;
-    await this.inflight?.catch(() => undefined);
-    await wait(AMARAN_GAP_MS - (Date.now() - this.lastSent));
-  }
-
-  private async sendColor(c: Rgb, brightness: number): Promise<void> {
     await this.wake();
     const intensity = this.scaleIntensity(brightness);
     if (this.colorMode() === 'cct') {
@@ -610,7 +375,6 @@ export class AmaranDriver implements LightDriver {
   }
 
   async playNative(n: NativeEffect): Promise<void> {
-    await this.settle();
     await this.wake();
     const s = this.getSettings();
     if (n.kind === 'effect') {
@@ -618,14 +382,13 @@ export class AmaranDriver implements LightDriver {
     } else if (n.kind === 'preset') {
       await this.client.request(s.presetCommand, this.node, { preset_id: n.data?.presetId });
     } else if (n.kind === 'quickshot') {
-      await this.client.applyShortcut(String(n.data?.quickshotId ?? ''));
+      await this.client.request('set_quickshot', undefined, { quickshot_id: n.data?.quickshotId });
     } else if (n.kind === 'scene') {
       await this.client.request(s.sceneCommand, undefined, { scene_id: n.data?.sceneId });
     }
   }
 
   async off(): Promise<void> {
-    await this.settle();
     await this.client.request('set_sleep', this.node, { sleep: true });
     this.awake = false;
   }

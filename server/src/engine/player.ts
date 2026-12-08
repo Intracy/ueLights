@@ -15,7 +15,6 @@ import {
   type Tier,
   type Track,
 } from '@uelights/shared';
-import { AmaranDriver } from '../connectors/amaran.js';
 import type { DriverRegistry } from '../connectors/registry.js';
 import type { LightDriver } from '../connectors/types.js';
 
@@ -92,7 +91,6 @@ export class Player {
       return this.deps.getEffects().find((e) => e.id === id) ?? null;
     }
     if (track.effect.type === 'inline') return { ...track.effect.effect, id: `inline:${track.id}` };
-    if (track.effect.type === 'amaranShortcut') return null;
     if (track.effect.type === 'eventColor') {
       const color = parseColorFromText(ev?.message) ?? parseColorFromText(ev?.reward) ?? track.effect.fallback;
       return solidEffect(color, track.effect.brightness, track.durationMs ?? 8000);
@@ -134,10 +132,6 @@ export class Player {
       await Promise.all(
         [...lights.values()]
           .filter(({ light }) => light.restState.mode === 'snapshot')
-          .filter(({ driver }) => {
-            const am = this.deps.getSettings().amaran;
-            return !(driver instanceof AmaranDriver && am.afterAlert === 'shortcut' && am.afterShortcutId);
-          })
           .map(async ({ light, driver }) => {
             try {
               snapshots.set(light.id, await driver.snapshot());
@@ -172,37 +166,15 @@ export class Player {
     );
 
     if (after === 'restore' || signal.aborted) {
-      // amaran: statt jede Leuchte einzeln zurückzusetzen einen Shortcut der App auslösen
-      const am = this.deps.getSettings().amaran;
-      const useShortcut = am.afterAlert === 'shortcut' && !!am.afterShortcutId;
-      const all = [...lights.values()];
-      const amaran = useShortcut ? all.filter(({ driver }) => driver instanceof AmaranDriver) : [];
-      const others = all.filter((x) => !amaran.includes(x));
-      await Promise.all([
-        ...others.map(({ light, driver }) => this.applyRest(light, driver, snapshots.get(light.id))),
-        (async () => {
-          if (!amaran.length) return;
-          try {
-            await Promise.all(amaran.map(({ driver }) => (driver as AmaranDriver).settle()));
-            await (amaran[0].driver as AmaranDriver).playShortcut(am.afterShortcutId);
-          } catch (err) {
-            this.deps.warn(`amaran-Shortcut „${am.afterShortcutName || am.afterShortcutId}“ nicht ausgelöst – ${(err as Error).message}`);
-          }
-        })(),
-      ]);
+      await Promise.all(
+        [...lights.values()].map(({ light, driver }) => this.applyRest(light, driver, snapshots.get(light.id))),
+      );
     }
   }
 
   private async runTrack(pt: PlannedTrack, req: PlayRequest, signal: AbortSignal, extra?: Effect): Promise<void> {
     const { track, driver, light } = pt;
     const alertName = req.alerts.map((a) => a.alert.name).join(' + ');
-
-    if (track.effect.type === 'amaranShortcut') {
-      if (!(driver instanceof AmaranDriver)) throw new Error('amaran-Shortcuts gehen nur auf amaran-Leuchten');
-      await driver.playShortcut(track.effect.quickshotId);
-      await sleep(pt.durationMs, signal);
-      return;
-    }
 
     if (track.effect.type === 'native') {
       const nativeId = track.effect.nativeId;
@@ -250,7 +222,7 @@ export class Player {
     try {
       const rest = light.restState;
       if (rest.mode === 'snapshot') {
-        if (snapshot !== undefined || driver.restoreWithoutSnapshot) await driver.restore(snapshot);
+        if (snapshot !== undefined) await driver.restore(snapshot);
       } else if (rest.mode === 'off') {
         await driver.off();
       } else if (rest.mode === 'color') {

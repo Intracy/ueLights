@@ -587,21 +587,6 @@ export async function buildApp() {
     return { ok: true, added, groups, total: targets.filter((x) => x.type === 'light').length };
   });
 
-  app.get('/api/amaran/shortcuts', async (_req, reply) => {
-    try {
-      return await registry.amaran.shortcuts();
-    } catch (err) {
-      return fail(reply, 503, (err as Error).message);
-    }
-  });
-  app.post<{ Body: { id: string } }>('/api/amaran/shortcuts/play', async (req, reply) => {
-    try {
-      await registry.amaran.applyShortcut(String(req.body?.id ?? ''));
-      return { ok: true };
-    } catch (err) {
-      return fail(reply, 503, (err as Error).message);
-    }
-  });
   app.get('/api/discover/amaran', async (_req, reply) => {
     try {
       return await registry.amaran.devices();

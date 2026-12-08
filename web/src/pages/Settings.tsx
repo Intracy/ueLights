@@ -190,7 +190,6 @@ export function SettingsPage() {
                 onChange={(e) => up('amaran', { apiKey: e.target.value.trim() })}
               />
             </Field>
-            <AmaranAfterAlert am={s.amaran} connected={conn('amaran')?.state === 'ok'} onChange={(v) => up('amaran', v)} />
             <details>
               <summary className="small muted" style={{ cursor: 'pointer' }}>
                 Erweitert
@@ -336,78 +335,6 @@ function StatusText({ state, detail }: { state?: string; detail?: string }) {
       {state === 'ok' ? 'verbunden' : state === 'error' ? 'Fehler' : 'verbindet …'}
       {detail && <span className="muted mono" style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{detail}</span>}
     </span>
-  );
-}
-
-/** Was nach einem Alert mit amaran-Leuchten passiert: Zustand wiederherstellen oder Shortcut auslösen */
-function AmaranAfterAlert({
-  am,
-  connected,
-  onChange,
-}: {
-  am: Settings['amaran'];
-  connected: boolean;
-  onChange: (v: Partial<Settings['amaran']>) => void;
-}) {
-  const { run } = useData();
-  const [list, setList] = useState<Array<{ id: string; name: string }> | null>(null);
-  const [err, setErr] = useState('');
-  const load = () =>
-    api
-      .get<Array<{ id: string; name: string }>>('/api/amaran/shortcuts')
-      .then((r) => {
-        setList(r);
-        setErr('');
-      })
-      .catch((e) => setErr((e as Error).message));
-  useEffect(() => {
-    if (connected && am.afterAlert === 'shortcut') load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connected, am.afterAlert]);
-
-  return (
-    <div className="card" style={{ background: 'var(--surface)', gap: 10 }}>
-      <Segmented<Settings['amaran']['afterAlert']>
-        label="Nach dem Effekt"
-        value={am.afterAlert ?? 'restore'}
-        onChange={(v) => onChange({ afterAlert: v })}
-        options={[
-          { value: 'restore', label: 'Vorherigen Zustand wiederherstellen' },
-          { value: 'shortcut', label: 'Shortcut auslösen' },
-        ]}
-      />
-      {am.afterAlert === 'shortcut' && (
-        <div className="row" style={{ alignItems: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
-          <Field label="Shortcut der amaran-App" compact hint={err || (list && !list.length ? 'In der amaran-App ist noch kein Shortcut angelegt.' : 'Wird einmal ausgelöst, wenn ein Alert mit amaran-Leuchten fertig ist.')}>
-            <select
-              value={am.afterShortcutId}
-              onChange={(e) => onChange({ afterShortcutId: e.target.value, afterShortcutName: list?.find((q) => q.id === e.target.value)?.name ?? '' })}
-            >
-              <option value="">– Shortcut wählen –</option>
-              {am.afterShortcutId && !list?.some((q) => q.id === am.afterShortcutId) && <option value={am.afterShortcutId}>{am.afterShortcutName || am.afterShortcutId}</option>}
-              {list?.map((q) => (
-                <option key={q.id} value={q.id}>
-                  {q.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <button className="btn text" onClick={load} disabled={!connected} title="Liste neu laden">
-            <Icon name="refresh" />
-            Neu laden
-          </button>
-          <button
-            className="btn tonal"
-            disabled={!connected || !am.afterShortcutId}
-            onClick={() => run(() => api.post('/api/amaran/shortcuts/play', { id: am.afterShortcutId }), `„${am.afterShortcutName || 'Shortcut'}“ ausgelöst`)}
-          >
-            <Icon name="play_arrow" />
-            Jetzt auslösen
-          </button>
-        </div>
-      )}
-      {am.afterAlert === 'shortcut' && !connected && <span className="hint">Die Liste erscheint, sobald ueLights mit der amaran-App verbunden ist.</span>}
-    </div>
   );
 }
 

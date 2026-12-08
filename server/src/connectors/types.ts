@@ -24,8 +24,6 @@ export interface LightDriver {
   probe(): Promise<{ ok: boolean; detail?: string; ledCount?: number }>;
   snapshot(): Promise<unknown>;
   restore(snapshot: unknown): Promise<void>;
-  /** restore() auch aufrufen, wenn vor dem Alert kein Zustand gelesen werden konnte */
-  readonly restoreWithoutSnapshot?: boolean;
   /** Farbe setzen, Helligkeit 0–100 */
   setColor(color: Rgb, brightness: number): Promise<void>;
   /** Echtzeit-Modus vorbereiten (einmal je Effekt) */
