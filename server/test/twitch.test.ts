@@ -30,6 +30,25 @@ describe('Twitch-Events', () => {
     expect(normalizeTwitch('channel.subscribe', { user_name: 'e', is_gift: true, tier: '1000' }, 'v')!.skipReason).toMatch(/Geschenkter/);
   });
 
+  it('löst Sub-Alerts nur aus Chat-Meldungen aus (channel.chat.notification)', () => {
+    const chat = (notice_type: string, extra: Record<string, unknown>) =>
+      normalizeTwitch('channel.chat.notification', { chatter_user_name: 'Fan', chatter_is_anonymous: false, notice_type, ...extra }, 'c1');
+    expect(chat('sub', { sub: { sub_tier: '1000' } })!.event).toMatchObject({ type: 'subscriber', user: 'Fan', amount: 1, subTier: '1000' });
+    expect(chat('resub', { resub: { cumulative_months: 9, sub_tier: '2000' }, message: { text: 'danke' } })!.event).toMatchObject({
+      type: 'subscriber',
+      amount: 9,
+      subTier: '2000',
+      message: 'danke',
+    });
+    expect(chat('resub', { resub: { cumulative_months: 3, sub_tier: '1000', is_gift: true } })!.skipReason).toMatch(/Geschenkter/);
+    expect(chat('community_sub_gift', { community_sub_gift: { total: 5, sub_tier: '1000' } })).toMatchObject({
+      event: { type: 'giftSub', amount: 5 },
+      gift: { sender: 'Fan', isBundle: true, count: 5 },
+    });
+    expect(chat('sub_gift', { sub_gift: { sub_tier: '1000' } })!.gift).toMatchObject({ sender: 'Fan', isGifted: true, isBundle: false });
+    expect(chat('raid_irgendwas', {})).toBeNull();
+  });
+
   it('löst dasselbe Ereignis aus StreamElements und Twitch nur einmal aus', () => {
     const p = new EventPipeline(() => 5000);
     const tw = normalizeTwitch('channel.cheer', { user_name: 'Huebi', bits: 100 }, 'a1')!;
@@ -131,6 +150,8 @@ describe('Twitch-Anmeldung und EventSub', () => {
     for (let i = 0; i < 50 && src.status.state !== 'ok'; i++) await new Promise((r) => setTimeout(r, 20));
     expect(src.status.state).toBe('ok');
     expect(state.subs.map((s) => s.type)).toContain('channel.channel_points_custom_reward_redemption.add');
+    expect(state.subs.map((s) => s.type)).toContain('channel.chat.notification');
+    expect(state.subs.map((s) => s.type)).not.toContain('channel.subscribe');
     expect(state.subs.find((s) => s.type === 'channel.follow')).toMatchObject({ version: '2', condition: { broadcaster_user_id: '4711', moderator_user_id: '4711' } });
     expect(state.subs.every((s) => (s.transport as { session_id: string }).session_id === 'S1')).toBe(true);
 

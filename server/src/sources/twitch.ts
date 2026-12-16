@@ -8,7 +8,7 @@ import type { NormalizeResult } from '../events/normalize.js';
  * Events über EventSub per WebSocket (ausgehende Verbindung, keine Portfreigabe).
  */
 
-export const TWITCH_SCOPES = ['channel:read:redemptions', 'bits:read', 'moderator:read:followers', 'channel:read:subscriptions'];
+export const TWITCH_SCOPES = ['channel:read:redemptions', 'bits:read', 'moderator:read:followers', 'channel:read:subscriptions', 'user:read:chat'];
 
 export interface TwitchUrls {
   id: string;
@@ -31,6 +31,55 @@ const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (
 // ------------------------------------------------------------ Events
 
 const TIER: Record<string, string> = { '1000': '1000', '2000': '2000', '3000': '3000', prime: 'prime' };
+
+/**
+ * Sub-Systemmeldung aus dem Chat (channel.chat.notification). Nur was im Chat erscheint, löst Sub-Alerts aus.
+ * Liefert die Felder für das Event; der Aufrufer ergänzt Basisdaten.
+ */
+function chatNoticeFields(e: Obj): { type: 'subscriber' | 'giftSub'; user?: string; amount?: number; subTier?: string; message?: string; gift?: NormalizeResult['gift']; skipReason?: string } | null {
+  const chatter = e.chatter_is_anonymous === true ? 'Anonym' : str(e.chatter_user_name) ?? str(e.chatter_user_login);
+  switch (str(e.notice_type)) {
+    case 'sub': {
+      const sub = obj(e.sub);
+      return { type: 'subscriber', user: chatter, amount: 1, subTier: TIER[String(sub.sub_tier)] };
+    }
+    case 'resub': {
+      const r = obj(e.resub);
+      return {
+        type: 'subscriber',
+        user: chatter,
+        amount: num(r.cumulative_months) ?? 1,
+        subTier: TIER[String(r.sub_tier)],
+        message: str(obj(e.message).text),
+        // Geschenkte Resubs zählen über das Gift-Event, sonst doppelt
+        skipReason: r.is_gift === true ? 'Geschenkter Sub (zählt über das Gift-Event)' : undefined,
+      };
+    }
+    case 'sub_gift': {
+      const g = obj(e.sub_gift);
+      return {
+        type: 'giftSub',
+        user: chatter,
+        amount: 1,
+        subTier: TIER[String(g.sub_tier)],
+        gift: { sender: chatter, isGifted: true, isBundle: false, count: 1 },
+      };
+    }
+    case 'community_sub_gift': {
+      const c = obj(e.community_sub_gift);
+      const total = num(c.total) ?? 1;
+      return {
+        type: 'giftSub',
+        user: chatter,
+        amount: total,
+        subTier: TIER[String(c.sub_tier)],
+        gift: { sender: chatter, isGifted: true, isBundle: true, count: total },
+      };
+    }
+    default:
+      return null;
+  }
+}
 
 /** EventSub-Benachrichtigung in ein ueLights-Event übersetzen */
 export function normalizeTwitch(type: string, e: Obj, messageId: string, ts?: string): NormalizeResult | null {
@@ -84,6 +133,12 @@ export function normalizeTwitch(type: string, e: Obj, messageId: string, ts?: st
       return {
         event: { ...base, type: 'raid', user: str(e.from_broadcaster_user_name), amount: num(e.viewers) },
       };
+    case 'channel.chat.notification': {
+      const f = chatNoticeFields(e);
+      if (!f) return null;
+      const { type: evType, gift, skipReason, ...fields } = f;
+      return { event: { ...base, type: evType, ...fields }, gift, skipReason };
+    }
     default:
       return null;
   }
@@ -260,9 +315,8 @@ const SUBSCRIPTIONS: Array<{ key: keyof Settings['twitch']['events']; type: stri
   { key: 'channelPoints', type: 'channel.channel_points_custom_reward_redemption.add', version: '1', condition: (u) => ({ broadcaster_user_id: u }) },
   { key: 'cheer', type: 'channel.cheer', version: '1', condition: (u) => ({ broadcaster_user_id: u }) },
   { key: 'follow', type: 'channel.follow', version: '2', condition: (u) => ({ broadcaster_user_id: u, moderator_user_id: u }) },
-  { key: 'subs', type: 'channel.subscribe', version: '1', condition: (u) => ({ broadcaster_user_id: u }) },
-  { key: 'subs', type: 'channel.subscription.message', version: '1', condition: (u) => ({ broadcaster_user_id: u }) },
-  { key: 'subs', type: 'channel.subscription.gift', version: '1', condition: (u) => ({ broadcaster_user_id: u }) },
+  // Subs nur aus den Chat-Meldungen: channel.subscribe & Co. feuern auch für Subs, die nicht im Chat erscheinen
+  { key: 'subs', type: 'channel.chat.notification', version: '1', condition: (u) => ({ broadcaster_user_id: u, user_id: u }) },
   { key: 'raid', type: 'channel.raid', version: '1', condition: (u) => ({ to_broadcaster_user_id: u }) },
 ];
 
