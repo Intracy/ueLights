@@ -227,6 +227,16 @@ export function rgbToCct(c: Rgb, min = 2700, max = 6500): number {
   return Math.round(k / 50) * 50;
 }
 
+interface AmaranState {
+  sleep: boolean;
+  intensity?: number;
+  cct?: number;
+  gm?: number;
+  hue?: number;
+  sat?: number;
+  mode: 'cct' | 'hsi';
+}
+
 /** Eine amaran-/Aputure-Leuchte über die Desktop-App. */
 export class AmaranDriver implements LightDriver {
   readonly capabilities: DriverCapabilities = { realtime: false, color: true, native: true, lossy: true };
@@ -271,61 +281,62 @@ export class AmaranDriver implements LightDriver {
     }
   }
 
-  async snapshot(): Promise<unknown> {
-    let sleep: unknown;
-    try {
-      sleep = await this.client.request('get_sleep', this.node);
-    } catch {
-      /* optional */
-    }
-    try {
-      const cfg = (await this.client.request('get_node_config', this.node)) as Record<string, unknown>;
-      return { cfg, sleep };
-    } catch {
-      // Protokoll v2 ohne get_node_config: Weiß und Helligkeit einzeln lesen
-      const cfg: Record<string, unknown> = {};
+  /**
+   * Aktuellen Stand lesen. get_node_config nennt in Protokoll v2 nur die Fähigkeiten, die Werte kommen einzeln.
+   * Ob gerade Weiß oder Farbe läuft, verrät die App nicht; die Helligkeit in get_cct und get_hsi stammt aber
+   * jeweils vom letzten Befehl dieser Art. Passt nur die von get_hsi zur aktuellen, steht die Leuchte auf Farbe.
+   */
+  async snapshot(): Promise<AmaranState> {
+    const ask = async (action: string): Promise<unknown> => {
       try {
-        const i = (await this.client.request('get_intensity', this.node)) as Record<string, unknown>;
-        cfg.intensity = i?.intensity ?? i;
+        return await this.client.request(action, this.node);
       } catch {
-        /* optional */
+        return undefined;
       }
-      try {
-        const c = (await this.client.request('get_cct', this.node)) as Record<string, unknown>;
-        if (c?.cct !== undefined) cfg.cct = c.cct;
-        if (c?.intensity !== undefined) cfg.intensity = c.intensity;
-      } catch {
-        /* optional */
-      }
-      if (cfg.cct === undefined) {
-        // Leuchte steht auf einer Farbe statt auf Weiß
-        try {
-          const h = (await this.client.request('get_hsi', this.node)) as Record<string, unknown>;
-          if (h?.hue !== undefined && h?.sat !== undefined) Object.assign(cfg, { hue: h.hue, sat: h.sat }, h.intensity !== undefined ? { intensity: h.intensity } : {});
-        } catch {
-          /* optional */
-        }
-      }
-      return { cfg, sleep };
-    }
+    };
+    const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+    const config = obj(await ask('get_node_config'));
+    const sleepRaw = await ask('get_sleep');
+    const i = await ask('get_intensity');
+    const cct = config.cct_support === false ? {} : obj(await ask('get_cct'));
+    const hsi = config.hsi_support === false || this.colorMode() === 'cct' ? {} : obj(await ask('get_hsi'));
+
+    const state: AmaranState = {
+      sleep: sleepRaw === true || obj(sleepRaw).sleep === true || config.sleep === true,
+      // ältere Versionen liefern die Werte direkt in get_node_config
+      intensity: num(i) ?? num(obj(i).intensity) ?? num(config.intensity) ?? num(config.brightness) ?? num(cct.intensity),
+      cct: num(cct.cct) ?? num(config.cct),
+      gm: num(cct.gm),
+      hue: num(hsi.hue) ?? num(config.hue),
+      sat: num(hsi.sat) ?? num(config.sat),
+      mode: 'cct',
+    };
+    const hasHsi = state.hue !== undefined && state.sat !== undefined;
+    const fits = (v: unknown) => num(v) !== undefined && num(v) === state.intensity;
+    if (hasHsi && (state.cct === undefined || (fits(hsi.intensity) && !fits(cct.intensity) && num(cct.intensity) !== undefined))) state.mode = 'hsi';
+    if (state.intensity === undefined && state.cct === undefined && !hasHsi && sleepRaw === undefined) throw new DriverError('amaran meldet keinen Zustand');
+    return state;
   }
 
   async restore(raw: unknown): Promise<void> {
-    const { cfg, sleep } = (raw ?? {}) as { cfg?: Record<string, unknown>; sleep?: unknown };
-    if (!cfg) return;
-    const sleeping =
-      typeof sleep === 'boolean' ? sleep : (sleep as Record<string, unknown>)?.sleep === true || cfg.sleep === true;
-    if (sleeping) return this.off();
-    this.awake = null; // wirklich aufwecken, auch wenn die Leuchte zwischendurch von Hand ausging
-    await this.wake();
-    const intensity = Number(cfg.intensity ?? cfg.brightness);
-    if (cfg.hue !== undefined && cfg.sat !== undefined) {
-      await this.client.request('set_hsi', this.node, { hue: cfg.hue, sat: cfg.sat, intensity: Number.isFinite(intensity) ? intensity : undefined });
-    } else if (cfg.cct !== undefined) {
-      await this.client.request('set_cct', this.node, { cct: cfg.cct, intensity: Number.isFinite(intensity) ? intensity : undefined });
-    } else if (Number.isFinite(intensity)) {
+    const s = raw as AmaranState | null;
+    if (!s) return;
+    if (s.sleep && this.awake === false) return this.off(); // schon im Standby: nicht noch einmal aufleuchten lassen
+    if (!s.sleep) {
+      this.awake = null; // wirklich aufwecken, auch wenn die Leuchte zwischendurch von Hand ausging
+      await this.wake();
+    }
+    // Werte auch vor dem Standby setzen: sonst leuchtet sie beim nächsten Einschalten in der Effektfarbe
+    const { intensity } = s;
+    if (s.mode === 'hsi' && s.hue !== undefined && s.sat !== undefined) {
+      await this.client.request('set_hsi', this.node, { hue: s.hue, sat: s.sat, intensity });
+    } else if (s.cct !== undefined) {
+      await this.client.request('set_cct', this.node, { cct: s.cct, intensity, ...(s.gm !== undefined ? { gm: s.gm } : {}) });
+    } else if (intensity !== undefined) {
       await this.client.request('set_intensity', this.node, { intensity });
     }
+    if (s.sleep) await this.off();
   }
 
   private async wake(): Promise<void> {
