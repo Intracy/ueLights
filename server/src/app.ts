@@ -472,7 +472,7 @@ export async function buildApp() {
     await Promise.all(
       store.data.lights
         .filter((l) => l.enabled && l.restState.mode !== 'snapshot' && !(S().safety.lockSceneLights && l.role === 'scene'))
-        .map((l) => player.applyRest(l, registry.get(l))),
+        .map((l) => player.applyRest(l, registry.get(l), undefined, true)),
     );
     return { ok: true };
   });

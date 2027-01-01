@@ -11,6 +11,8 @@ export interface DriverCapabilities {
   fast?: boolean;
   /** Befehle können unterwegs verloren gehen (Funk, UDP): Ruhezustand kurz danach noch einmal senden */
   lossy?: boolean;
+  /** Höchstens so viele Farbbefehle pro Sekunde, auch wenn mehr eingestellt sind */
+  maxRate?: number;
 }
 
 export interface PlayContext {
@@ -27,7 +29,8 @@ export interface LightDriver {
   /** Erreichbarkeit prüfen und Gerätedaten laden */
   probe(): Promise<{ ok: boolean; detail?: string; ledCount?: number }>;
   snapshot(): Promise<unknown>;
-  restore(snapshot: unknown): Promise<void>;
+  /** again = Wiederholung zur Sicherheit: muss auch ankommen, wenn die App den Wert schon für gesetzt hält */
+  restore(snapshot: unknown, again?: boolean): Promise<void>;
   /** Farbe setzen, Helligkeit 0–100 */
   setColor(color: Rgb, brightness: number): Promise<void>;
   /** Echtzeit-Modus vorbereiten (einmal je Effekt) */

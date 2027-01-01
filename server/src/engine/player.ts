@@ -72,7 +72,7 @@ export class Player {
   private runs = 0;
   private busy = 0;
 
-  constructor(private deps: PlayerDeps, private timings = { settleMs: 1500, chainMs: 6000 }) {}
+  constructor(private deps: PlayerDeps, private timings = { settleMs: [1500, 4000], chainMs: 6000 }) {}
 
   /**
    * Zustand vor einem Alert. Direkt nach dem letzten Alert melden viele Lampen noch die Effektfarbe,
@@ -97,10 +97,12 @@ export class Player {
     const again = items.filter(({ driver }) => driver.capabilities.lossy);
     const run = this.runs;
     if (!again.length) return;
-    setTimeout(() => {
-      if (this.busy > 0 || run !== this.runs) return;
-      for (const { light, driver, snapshot } of again) void this.applyRest(light, driver, snapshot);
-    }, this.timings.settleMs).unref?.();
+    for (const ms of this.timings.settleMs) {
+      setTimeout(() => {
+        if (this.busy > 0 || run !== this.runs) return;
+        for (const { light, driver, snapshot } of again) void this.applyRest(light, driver, snapshot, true);
+      }, ms).unref?.();
+    }
   }
 
   /** Lichter eines Tracks auflösen (Gruppe → Lichter), gesperrte und deaktivierte überspringen. */
@@ -234,7 +236,7 @@ export class Player {
     const ratio = amountRatio(effect.amountMapping, req.event?.amount);
     const realtime = driver.capabilities.realtime && !!driver.sendFrame;
     const fast = !!driver.capabilities.fast;
-    const fps = realtime || fast ? Math.max(5, Math.min(40, settings.realtimeFps)) : Math.max(1, Math.min(10, settings.colorCommandRate));
+    const fps = realtime || fast ? Math.max(5, Math.min(40, settings.realtimeFps)) : Math.max(1, Math.min(10, driver.capabilities.maxRate ?? 10, settings.colorCommandRate));
     const interval = 1000 / fps;
     // Erst den Echtzeitmodus vorbereiten: dabei lernt der Treiber die echte LED-Anzahl
     if (realtime) await driver.beginRealtime?.();
@@ -262,13 +264,13 @@ export class Player {
     }
   }
 
-  async applyRest(light: Light, driver: LightDriver, snapshot?: unknown): Promise<void> {
+  async applyRest(light: Light, driver: LightDriver, snapshot?: unknown, again = false): Promise<void> {
     try {
       const rest = light.restState;
       if (rest.mode === 'snapshot') {
-        if (snapshot !== undefined) await driver.restore(snapshot);
+        if (snapshot !== undefined) await driver.restore(snapshot, again);
       } else if (rest.mode === 'saved') {
-        await driver.restore(rest.state);
+        await driver.restore(rest.state, again);
       } else if (rest.mode === 'off') {
         await driver.off();
       } else if (rest.mode === 'color') {
