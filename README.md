@@ -13,7 +13,7 @@
 
 <p align="center">
   <b>Spenden, Bits, Subs, Raids und Kanalpunkte aus StreamElements lösen echte Lichtshows aus –<br>
-  auf Twinkly, Govee, amaran, Philips Hue und allem, was in Home Assistant hängt. Automatisch, in Stufen, ohne Cloud.</b>
+  auf Twinkly, Govee, amaran, Philips Hue, Atomos Sun Dragon, DMX-Lichtern und allem, was in Home Assistant hängt. Automatisch, in Stufen, ohne Cloud.</b>
 </p>
 
 <p align="center">
@@ -101,7 +101,7 @@ Beim ersten Öffnen legst du ein Passwort fest. Danach in **Einstellungen → St
 | **🏭 Hersteller-Effekte** | Twinkly-Movies, Playlists und eingebaute Effekte · Govee-App-Szenen (lokal per `ptReal`) · amaran-Effekte, Presets, Quickshots und Szenen · Hue-Szenen (auch dynamisch) und Lampen-Effekte wie Kerze und Kaminfeuer · Home-Assistant-Effekte, Szenen und Skripte |
 | **💶 Betrag als Parameter** | Helligkeit, Füllstand oder Dauer wachsen mit der Höhe der Spende oder der Bits |
 | **🎨 Farbe aus dem Chat** | Kanalpunkte „Farbe wählen: blau“ oder `!farbe #ff00ff` färben die Lichter (Farbwörter auf Deutsch/Englisch und Hex) |
-| **💡 Lichter** | Twinkly (Echtzeit pro LED), Govee LAN, amaran Desktop, Philips Hue (Lampen, Räume, Zonen), Home Assistant, Webhook, **virtuelle Lichter** zum Testen. Gerätesuche im Netz, Gruppen über Hersteller hinweg, Ruhezustand je Licht (wie vorher / aus / Farbe / Hersteller-Effekt). |
+| **💡 Lichter** | Twinkly (Echtzeit pro LED), Govee LAN, amaran Desktop, Philips Hue (Lampen, Räume, Zonen), Atomos Sun Dragon und DMX-Lichter über Art-Net, Home Assistant, Webhook, **virtuelle Lichter** zum Testen. Gerätesuche im Netz, Gruppen über Hersteller hinweg, Ruhezustand je Licht (wie vorher / aus / Farbe / Hersteller-Effekt). |
 | **🛡️ Sicherheit** | Flacker-Schutz (Standard: max. 3 Blitze/s), Bildlicht-Sperre, Ruhezeiten, Pause, Alles stoppen, Verwerfen alter Events nach einem Reconnect, Limit für die Warteschlange, Login mit Passwort |
 | **📡 Live** | Feed mit Status je Event, Anzeige „läuft gerade“ mit Fortschritt, Warteschlange, erneut abspielen, Testevents mit einem Klick, virtuelle LED-Streifen |
 | **🧰 Betrieb** | Docker/Compose mit Synology-Auto-Update (Aufgabenplaner, Rollback), Windows- und Mac-Skripte mit Autostart und Update, PWA fürs iPad/iPhone, Backup/Import als JSON (ohne Geheimnisse), CI mit Tests |
@@ -154,6 +154,7 @@ flowchart LR
   P -- "UDP 4003 · ptReal" --> GV["Govee LAN"]
   P -- "WebSocket 33782" --> AM["amaran Desktop"]
   P -- "HTTPS (CLIP v2)" --> HUE["Hue Bridge"]
+  P -- "Art-Net · UDP 6454" --> DMX["Atomos Sun Dragon / DMX"]
   P -- "WebSocket" --> HA["Home Assistant"]
   P -- "HTTP POST" --> WH["Webhook"]
   S <-- "REST + Live-WebSocket" --> UI["Web-App / PWA"]
@@ -224,6 +225,18 @@ Snapshots aus der Govee-App liegen nur in Govees Cloud und sind lokal nicht erre
 - Ganze **Räume, Zonen** oder „Alle Hue-Lampen“ gibt es unter *Lichter → Philips Hue → Suchen*. Ein Raum schaltet alle Lampen gleichzeitig, ist aber auf etwa einen Befehl pro Sekunde begrenzt; für schnelle Effekte besser einzelne Lampen nehmen.
 - Szenen des Raums (statisch und dynamisch) und Lampen-Effekte (Kerze, Kaminfeuer, Funkeln …) stehen als Hersteller-Effekte bereit. Nach dem Alert stellt ueLights Farbe und Helligkeit jeder Lampe wieder her.
 - Die Bridge verträgt etwa 10 Befehle pro Sekunde. ueLights fasst schnelle Farbwechsel zusammen, sodass immer der neueste Stand ankommt.
+</details>
+
+<details>
+<summary><b>Atomos Sun Dragon und DMX-Lichter</b>: über Art-Net</summary>
+
+- Der Sun-Dragon-Controller versteht **Art-Net**, den offenen Standard für DMX über Netzwerk. Im Menü des Controllers Art-Net als Steuerung einschalten und Universum, DMX-Adresse und DMX-Modus ablesen. Die IP im Router fest reservieren.
+- **Lichter → Atomos / DMX → Suchen** findet Art-Net-Geräte und trägt IP und Universum ein. Sonst beides von Hand eintragen. **Prüfen** sagt, ob das Gerät auf Art-Net antwortet und ob das Universum passt.
+- **Mehrere Lichter am selben Controller:** jedes als eigenes Licht anlegen, mit gleicher IP und eigener **Startadresse** (zum Beispiel 1, 11, 21). Die Adressen dürfen sich nicht überschneiden, und der Controller muss die Art-Net-Daten an seinen DMX-Ausgang weitergeben.
+- **Kanalbelegung** passend zum DMX-Modus wählen oder frei eintragen, etwa `Dimmer, 128, Rot, Grün, Blau`. Zahlen sind feste Werte, bei 16 Bit folgt `Dimmer fein`. Ist die Belegung unbekannt, dreht **Kanäle ausprobieren** jeden Kanal einzeln auf.
+- **Ruhezustand:** DMX lässt sich nicht auslesen. Soll das Licht zwischen den Alerts leuchten, „Feste Farbe“ wählen. ueLights zeigt sie gleich nach dem Speichern.
+- ueLights sendet immer alle 512 Kanäle eines Universums. Lichter im selben Universum, die nicht in ueLights angelegt sind, werden dabei dunkel.
+- UDP **6454** muss im Netz durchgehen.
 </details>
 
 <details>
@@ -382,7 +395,8 @@ Alle Endpunkte liegen unter `/api`, Anmeldung per Session-Cookie.
 | `POST` | `/api/events/:id/release` · `/dismiss` · `/api/pending/release-all` | Manuelle Alerts freigeben oder verwerfen |
 | `POST` | `/api/stop` · `/api/pause` | Alles stoppen · Pause |
 | `POST` | `/api/lights/:id/natives/refresh` · `/import` | Hersteller-Effekte einlesen oder importieren |
-| `GET` | `/api/discover/{twinkly,govee,homeassistant,amaran}` | Geräte finden |
+| `GET` | `/api/discover/{twinkly,govee,homeassistant,amaran,artnet}` | Geräte finden |
+| `POST` | `/api/artnet/test` | DMX-Kanäle 2 Sekunden voll aufdrehen (`{ host, universe, channels }`) |
 | `GET/POST` | `/api/export` · `/api/import` | Sicherung |
 | `WS` | `/api/live` | Live-Events, Status, virtuelle LEDs |
 </details>
@@ -410,6 +424,7 @@ npm run build
 - **Twinkly Strings HD** ist in der xled-Doku nicht getestet. Vor dem ersten Einsatz „Prüfen“ und einen Effekt testen.
 - **amaran:** Das Key-Format (Hex, Base64 oder Text) ist nicht öffentlich dokumentiert; ueLights akzeptiert alle drei. Lehnt die Desktop-App den Key ab, zeigt die Statuszeile „API-Key abgelehnt“. Der Befehl für Szenen ist konfigurierbar.
 - **Govee-Szenen mit Parametern** sind inoffiziell umgesetzt.
+- **Atomos Sun Dragon:** Atomos veröffentlicht keine Tabelle der DMX-Kanäle. Die Belegung wird deshalb je Licht eingestellt und lässt sich in ueLights austesten. Die Effekte des Controllers (Feuerwerk, Blitze usw.) sind nicht eingebunden.
 - **Philips Hue** läuft über normale Befehle, nicht über die Entertainment-API. Pro-LED-Effekte wie bei Twinkly gibt es dort deshalb nicht, dafür braucht es keinen Entertainment-Bereich.
 - Sitzungen liegen im Speicher; nach einem Neustart des Servers einmal neu anmelden.
 

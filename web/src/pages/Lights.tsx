@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CONNECTOR_LABELS, newId, type ConnectorType, type Group, type Light, type RestState } from '@uelights/shared';
+import { CONNECTOR_LABELS, DEFAULT_DMX_CHANNELS, DMX_PRESETS, newId, parseDmxChannels, type ConnectorType, type Group, type Light, type RestState } from '@uelights/shared';
 import { api } from '../api';
 import { useData } from '../data';
 import { Dialog, Field, Icon, NumberInput, Switch, TopBar, confirmDelete } from '../ui';
@@ -9,6 +9,7 @@ const CONNECTOR_ICONS: Record<ConnectorType, string> = {
   govee: 'wb_iridescent',
   amaran: 'highlight',
   hue: 'emoji_objects',
+  artnet: 'settings_input_component',
   homeassistant: 'home',
   virtual: 'view_week',
   webhook: 'webhook',
@@ -79,14 +80,19 @@ export function LightsPage() {
   );
 }
 
+const blankConfig = (c: ConnectorType): Light['config'] =>
+  c === 'virtual' ? { ledCount: 60 } : c === 'artnet' ? { dmxUniverse: 0, dmxAddress: 1, dmxChannels: DEFAULT_DMX_CHANNELS } : {};
+/** DMX-Lichter lassen sich nicht auslesen, „wie vorher“ wäre dort beim ersten Alert unbekannt */
+const blankRest = (c: ConnectorType): RestState => (c === 'artnet' ? { mode: 'off' } : { mode: 'snapshot' });
+
 function blankLight(connector: ConnectorType): Light {
   return {
     id: '',
     name: `${CONNECTOR_LABELS[connector]}-Licht`,
     connector,
-    config: connector === 'virtual' ? { ledCount: 60 } : {},
+    config: blankConfig(connector),
     role: 'deco',
-    restState: { mode: 'snapshot' },
+    restState: blankRest(connector),
     nativeEffects: [],
     enabled: true,
   };
@@ -95,7 +101,7 @@ function blankLight(connector: ConnectorType): Light {
 function LightCard({ light, onEdit }: { light: Light; onEdit: () => void }) {
   const { save, remove, run, setLightLocal } = useData();
   const [probe, setProbe] = useState<{ ok: boolean; detail?: string } | null>(null);
-  const address = (light.connector === 'hue' ? (light.config.hueType === 'grouped_light' ? 'Raum/Zone' : 'Lampe') : undefined) ?? light.config.host ?? light.config.ip ?? light.config.entityId ?? light.config.nodeId ?? light.config.url ?? (light.connector === 'virtual' ? `${light.config.ledCount ?? 60} LEDs` : '');
+  const address = (light.connector === 'hue' ? (light.config.hueType === 'grouped_light' ? 'Raum/Zone' : 'Lampe') : undefined) ?? (light.connector === 'artnet' ? `${light.config.host ?? 'keine IP'} · ab Kanal ${light.config.dmxAddress ?? 1}` : undefined) ?? light.config.host ?? light.config.ip ?? light.config.entityId ?? light.config.nodeId ?? light.config.url ?? (light.connector === 'virtual' ? `${light.config.ledCount ?? 60} LEDs` : '');
   return (
     <div className={`card ${light.enabled ? '' : 'off'}`} style={{ gap: 12, opacity: light.enabled ? 1 : 0.6 }}>
       <div className="row" style={{ flexWrap: 'nowrap' }}>
@@ -195,6 +201,17 @@ function LightEditor({ light, onClose }: { light: Light; onClose: () => void }) 
       } else if (l.connector === 'govee') {
         const r = await api.get<Array<{ ip: string; sku: string; device: string }>>('/api/discover/govee');
         setFound(r.map((d) => ({ label: `${d.sku} ${d.device.slice(-5)}`, detail: d.ip, apply: { ip: d.ip, sku: d.sku, name: `Govee ${d.sku}` } })));
+      } else if (l.connector === 'artnet') {
+        const r = await api.get<Array<{ ip: string; name: string; universes: number[] }>>('/api/discover/artnet');
+        setFound(
+          r.flatMap((d) =>
+            (d.universes.length ? d.universes : [0]).map((u) => ({
+              label: d.name,
+              detail: `${d.ip} · Universum ${u}`,
+              apply: { host: d.ip, dmxUniverse: u, name: d.name },
+            })),
+          ),
+        );
       } else if (l.connector === 'homeassistant') {
         const r = await api.get<Array<{ entityId: string; name: string; effects: number }>>('/api/discover/homeassistant');
         setFound(r.map((d) => ({ label: d.name, detail: `${d.entityId}${d.effects ? ` · ${d.effects} Effekte` : ''}`, apply: { entityId: d.entityId, name: d.name } })));
@@ -218,12 +235,13 @@ function LightEditor({ light, onClose }: { light: Light; onClose: () => void }) 
     }
   };
 
-  const canDiscover = ['twinkly', 'govee', 'hue', 'homeassistant', 'amaran'].includes(l.connector);
+  const canDiscover = ['twinkly', 'govee', 'hue', 'artnet', 'homeassistant', 'amaran'].includes(l.connector);
   const hint: Partial<Record<ConnectorType, string>> = {
     twinkly: 'Lokale xled-API (HTTP + UDP 7777). Feste IP im Router reservieren.',
     govee: '„LAN Control“ in der Govee-Home-App für das Gerät einschalten. UDP 4001–4003 im Netz erlauben.',
     hue: 'Über die Hue Bridge im lokalen Netz. Erst unter Einstellungen → Philips Hue koppeln, dann hier Lampe, Raum oder Zone suchen.',
     amaran: `Über die amaran-Desktop-App (${settings.amaran.url}). In den Einstellungen aktivieren.`,
+    artnet: 'Atomos Sun Dragon und andere DMX-Lichter über Art-Net (UDP 6454). Am Controller Art-Net als Steuerung einschalten. Hängen mehrere Lichter am Controller, lege jedes einzeln mit seiner Startadresse an.',
     homeassistant: `Über Home Assistant (${settings.homeassistant.url}). In den Einstellungen aktivieren.`,
     virtual: 'Zeigt Effekte nur in der Web-App (Live-Seite) – zum Testen ohne Hardware.',
     webhook: 'Schickt bei jedem Alert ein HTTP POST mit JSON an diese Adresse im lokalen Netz.',
@@ -253,7 +271,10 @@ function LightEditor({ light, onClose }: { light: Light; onClose: () => void }) 
     >
       <div className="grid-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
         <Field label="Typ">
-          <select value={l.connector} disabled={!isNew} onChange={(e) => set({ connector: e.target.value as ConnectorType, config: {} })}>
+          <select value={l.connector} disabled={!isNew} onChange={(e) => {
+              const connector = e.target.value as ConnectorType;
+              set({ connector, config: blankConfig(connector), restState: blankRest(connector) });
+            }}>
             {(Object.keys(CONNECTOR_LABELS) as ConnectorType[]).map((c) => (
               <option key={c} value={c}>
                 {CONNECTOR_LABELS[c]}
@@ -347,6 +368,7 @@ function LightEditor({ light, onClose }: { light: Light; onClose: () => void }) 
             </Field>
           </>
         )}
+        {l.connector === 'artnet' && <ArtNetFields light={l} setCfg={setCfg} />}
         {l.connector === 'homeassistant' && (
           <Field label="Entität" hint="light.*, scene.* oder script.*">
             <input value={l.config.entityId ?? ''} onChange={(e) => setCfg({ entityId: e.target.value.trim() })} placeholder="light.govee_regal" />
@@ -418,6 +440,96 @@ function LightEditor({ light, onClose }: { light: Light; onClose: () => void }) 
       )}
       <Switch checked={l.enabled} onChange={(v) => set({ enabled: v })} label="Licht aktiv" />
     </Dialog>
+  );
+}
+
+function ArtNetFields({ light, setCfg }: { light: Light; setCfg: (p: Partial<Light['config']>) => void }) {
+  const { run } = useData();
+  const cfg = light.config;
+  const text = cfg.dmxChannels ?? DEFAULT_DMX_CHANNELS;
+  const preset = DMX_PRESETS.find((p) => p.channels === text);
+  const [own, setOwn] = useState(!preset);
+  const [channel, setChannel] = useState(1);
+  const [withFirst, setWithFirst] = useState(false);
+  const parsed = parseDmxChannels(text);
+  const address = cfg.dmxAddress ?? 1;
+  const test = (ch: number) => {
+    const first = withFirst && ch !== 1 ? [address] : [];
+    return run(
+      () => api.post('/api/artnet/test', { host: cfg.host ?? '', universe: cfg.dmxUniverse ?? 0, channels: [...first, address + ch - 1] }),
+      `Kanal ${ch} ist 2 s voll aufgedreht`,
+    );
+  };
+  return (
+    <>
+      <Field label="IP-Adresse">
+        <input value={cfg.host ?? ''} onChange={(e) => setCfg({ host: e.target.value.trim() })} placeholder="192.168.0.29" />
+      </Field>
+      <Field label="Universum" hint="Wie am Controller eingestellt. Zählt das Gerät ab 1, hier eins weniger eintragen.">
+        <NumberInput value={cfg.dmxUniverse ?? 0} min={0} max={32767} onChange={(v) => setCfg({ dmxUniverse: Math.round(v) })} />
+      </Field>
+      <Field label="Startadresse" hint="DMX-Adresse dieses Lichts (1 bis 512)">
+        <NumberInput value={address} min={1} max={512} onChange={(v) => setCfg({ dmxAddress: Math.round(v) })} />
+      </Field>
+      <Field label="Kanalbelegung" hint={`${parsed.channels.length} Kanäle. Muss zum DMX-Modus am Gerät passen.`}>
+        <select
+          value={own || !preset ? 'own' : preset.id}
+          onChange={(e) => {
+            const p = DMX_PRESETS.find((x) => x.id === e.target.value);
+            setOwn(!p);
+            if (p) setCfg({ dmxChannels: p.channels });
+          }}
+        >
+          {DMX_PRESETS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+          <option value="own">Eigene Belegung</option>
+        </select>
+      </Field>
+      {(own || !preset) && (
+        <div style={{ gridColumn: '1 / -1' }}>
+          <Field
+            label="Eigene Belegung, ein Eintrag je Kanal"
+            hint="Möglich: Dimmer, Rot, Grün, Blau, Amber, Weiß, Farbton, Sättigung oder eine Zahl (0 bis 255) als fester Wert. Bei 16 Bit folgt „Dimmer fein“, „Rot fein“ usw."
+          >
+            <input value={text} onChange={(e) => setCfg({ dmxChannels: e.target.value })} placeholder="Dimmer, 128, Rot, Grün, Blau" />
+          </Field>
+          {parsed.error && (
+            <span className="small" role="alert" style={{ color: 'var(--error)' }}>
+              {parsed.error}
+            </span>
+          )}
+        </div>
+      )}
+      <div className="card" style={{ background: 'var(--surface)', gap: 8, gridColumn: '1 / -1' }}>
+        <span className="label">Kanäle ausprobieren</span>
+        <span className="small muted">
+          Dreht einen Kanal dieses Lichts 2 Sekunden voll auf. So siehst du, was er steuert, wenn die Belegung nicht bekannt ist.
+        </span>
+        <div className="row" style={{ alignItems: 'flex-end' }}>
+          <Field label="Kanal" compact>
+            <NumberInput value={channel} min={1} max={64} onChange={(v) => setChannel(Math.round(v))} />
+          </Field>
+          <button className="btn tonal" disabled={!cfg.host} onClick={() => test(channel)}>
+            <Icon name="flare" />
+            Testen
+          </button>
+          <button
+            className="btn text"
+            disabled={!cfg.host || channel >= 64}
+            onClick={() => {
+              setChannel(channel + 1);
+              void test(channel + 1);
+            }}
+          >
+            Nächster Kanal
+          </button>
+        </div>
+        <Switch checked={withFirst} onChange={setWithFirst} label="Kanal 1 mit aufdrehen (nötig, wenn Kanal 1 der Dimmer ist)" />
+      </div>
+    </>
   );
 }
 

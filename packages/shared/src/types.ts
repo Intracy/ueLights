@@ -162,13 +162,14 @@ export interface Effect {
 
 // ----------------------------- Lichter -------------------------------------
 
-export type ConnectorType = 'twinkly' | 'govee' | 'amaran' | 'hue' | 'homeassistant' | 'virtual' | 'webhook';
+export type ConnectorType = 'twinkly' | 'govee' | 'amaran' | 'hue' | 'artnet' | 'homeassistant' | 'virtual' | 'webhook';
 
 export const CONNECTOR_LABELS: Record<ConnectorType, string> = {
   twinkly: 'Twinkly',
   govee: 'Govee',
   amaran: 'amaran',
   hue: 'Philips Hue',
+  artnet: 'Atomos / DMX',
   homeassistant: 'Home Assistant',
   virtual: 'Virtuell',
   webhook: 'Webhook',
@@ -205,6 +206,13 @@ export interface LightConfig {
   // hue: Ressource auf der Bridge (Lampe oder Raum/Zone)
   hueId?: string;
   hueType?: 'light' | 'grouped_light';
+  // artnet (Atomos Sun Dragon und andere DMX-Lichter über Art-Net); Adresse steht in host
+  /** Art-Net-Universum (Port-Address 0–32767) */
+  dmxUniverse?: number;
+  /** DMX-Startadresse 1–512 */
+  dmxAddress?: number;
+  /** Kanalbelegung, z. B. „Dimmer, Rot, Grün, Blau“ */
+  dmxChannels?: string;
   // homeassistant
   entityId?: string;
   // virtual
