@@ -22,6 +22,10 @@ export interface HueResource {
   color?: { xy: Xy; gamut?: Gamut };
   color_temperature?: { mirek: number | null; mirek_valid?: boolean };
   effects?: { effect_values?: string[]; status?: string };
+  gradient?: { points?: Array<{ color: { xy: Xy } }>; mode?: string };
+  dynamics?: { status?: string };
+  /** Szene: 'inactive' | 'static' | 'dynamic_palette' */
+  status?: { active?: string };
   children?: Array<{ rid: string; rtype: string }>;
   services?: Array<{ rid: string; rtype: string }>;
   group?: { rid: string; rtype: string };
@@ -384,10 +388,12 @@ export class HueClient {
   }
 }
 
+/** Was die Lampe zeigt: schließt sich gegenseitig aus, es gilt der neuere Befehl */
+const LOOK = ['color', 'color_temperature', 'gradient', 'effects'];
+
 function mergeBody(a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> {
   const out = { ...a, ...b };
-  // Szene/Effekt-Befehle nicht mit Farbe mischen
-  if ('color' in b || 'color_temperature' in b) delete out.effects;
+  if (LOOK.some((k) => k in b)) for (const k of LOOK) if (!(k in b)) delete out[k];
   return out;
 }
 
@@ -399,10 +405,16 @@ interface LightState {
   brightness?: number;
   xy?: Xy;
   mirek?: number;
+  /** Farbverlauf (Gradient-Lampen) */
+  gradient?: Record<string, unknown>;
+  /** laufender Lampen-Effekt, z. B. Kerze */
+  effect?: string;
+  /** laufende dynamische Szene */
+  sceneId?: string;
 }
 
 export class HueDriver implements LightDriver {
-  readonly capabilities: DriverCapabilities = { realtime: false, color: true, native: true };
+  readonly capabilities: DriverCapabilities = { realtime: false, color: true, native: true, lossy: true };
 
   constructor(readonly light: Light, private hue: HueClient, private getRate: () => number) {}
 
@@ -441,15 +453,25 @@ export class HueDriver implements LightDriver {
   async snapshot(): Promise<LightState[]> {
     const ids = await this.memberLights();
     const all = (await this.hue.api('GET', '/resource/light')) as HueResource[];
-    return all
-      .filter((l) => ids.includes(l.id))
-      .map((l) => ({
+    const mine = all.filter((l) => ids.includes(l.id));
+    const scenes = mine.some((l) => l.dynamics?.status === 'dynamic_palette')
+      ? ((await this.hue.api('GET', '/resource/scene').catch(() => [])) as HueResource[]).filter((s) => s.status?.active === 'dynamic_palette')
+      : [];
+    return mine.map((l) => {
+      const points = l.gradient?.points ?? [];
+      const effect = l.effects?.status;
+      const room = l.dynamics?.status === 'dynamic_palette' ? this.hue.roomOfLight(l.id) : undefined;
+      return {
         id: l.id,
         on: !!l.on?.on,
         brightness: l.dimming?.brightness,
         xy: l.color_temperature?.mirek_valid ? undefined : l.color?.xy,
         mirek: l.color_temperature?.mirek_valid ? (l.color_temperature.mirek ?? undefined) : undefined,
-      }));
+        gradient: points.length > 1 ? { points: points.map((p) => ({ color: { xy: p.color.xy } })), ...(l.gradient?.mode ? { mode: l.gradient.mode } : {}) } : undefined,
+        effect: effect && effect !== 'no_effect' ? effect : undefined,
+        sceneId: room ? scenes.find((s) => s.group?.rid === room)?.id : undefined,
+      };
+    });
   }
 
   async restore(raw: unknown): Promise<void> {
@@ -459,12 +481,17 @@ export class HueDriver implements LightDriver {
         const body: Record<string, unknown> = { on: { on: s.on }, dynamics: { duration: 400 } };
         if (s.on) {
           if (s.brightness !== undefined) body.dimming = { brightness: s.brightness };
-          if (s.mirek) body.color_temperature = { mirek: s.mirek };
+          if (s.effect) body.effects = { effect: s.effect };
+          else if (s.gradient) body.gradient = s.gradient;
+          else if (s.mirek) body.color_temperature = { mirek: s.mirek };
           else if (s.xy) body.color = { xy: s.xy };
         }
         return this.hue.send('light', s.id, body);
       }),
     );
+    for (const sceneId of new Set(list.flatMap((s) => (s.on && s.sceneId ? [s.sceneId] : [])))) {
+      await this.hue.send('scene', sceneId, { recall: { action: 'dynamic_palette' } });
+    }
   }
 
   async setColor(c: Rgb, brightness: number): Promise<void> {

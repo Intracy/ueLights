@@ -186,6 +186,8 @@ export interface NativeEffect {
 
 export type RestState =
   | { mode: 'snapshot' }
+  /** Fest gemerkter Standard: vom Gerät gelesener Zustand, gilt bis er neu gemerkt wird */
+  | { mode: 'saved'; state: unknown; savedAt: string }
   | { mode: 'off' }
   | { mode: 'color'; color: string; brightness: number }
   | { mode: 'native'; nativeId: string };

@@ -49,6 +49,7 @@ export function LightsPage() {
           <Groups onEdit={setEditingGroup} />
         ) : (
           <>
+            {lights.length > 0 && <StandardCard />}
             {shown.length === 0 && (
               <div className="empty">
                 <Icon name="lightbulb" style={{ fontSize: 40, color: 'var(--primary)' }} />
@@ -77,6 +78,49 @@ export function LightsPage() {
       {editing && <LightEditor light={editing} onClose={() => setEditing(null)} />}
       {editingGroup && <GroupEditor group={editingGroup} onClose={() => setEditingGroup(null)} />}
     </>
+  );
+}
+
+/** Standardzustand aller Lichter merken und herstellen */
+function StandardCard() {
+  const { lights, run, reload } = useData();
+  const [missing, setMissing] = useState<Array<{ name: string; reason: string }>>([]);
+  const times = lights.flatMap((l) => (l.restState.mode === 'saved' ? [l.restState.savedAt] : [])).sort();
+  const last = times.at(-1);
+  return (
+    <div className="card" style={{ gap: 10 }}>
+      <div className="row">
+        <div className="grow" style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 220 }}>
+          <h3>Standardzustand</h3>
+          <span className="small muted">
+            {last
+              ? `Gemerkt am ${new Date(last).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} Uhr. Nach jedem Alert gehen die Lichter dorthin zurück.`
+              : 'Stell deine Lichter so ein, wie sie im Stream sein sollen, und merk dir den Zustand. Nach jedem Alert gehen sie dorthin zurück.'}
+          </span>
+        </div>
+        <button
+          className="btn tonal"
+          onClick={async () => {
+            const r = await run(() => api.post<{ saved: string[]; missing: Array<{ name: string; reason: string }> }>('/api/rest/capture', {}));
+            if (!r) return;
+            setMissing(r.missing);
+            await run(reload, `Standard für ${r.saved.length} Lichter gemerkt`);
+          }}
+        >
+          <Icon name="bookmark_add" />
+          Jetzigen Zustand merken
+        </button>
+        <button className="btn text" disabled={!last} onClick={() => run(() => api.post('/api/rest/apply', {}), 'Standard hergestellt')}>
+          <Icon name="restart_alt" />
+          Standard herstellen
+        </button>
+      </div>
+      {missing.map((m) => (
+        <span key={m.name} className="small" role="alert" style={{ color: 'var(--error)' }}>
+          {m.name}: {m.reason}
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -171,6 +215,7 @@ function LightCard({ light, onEdit }: { light: Light; onEdit: () => void }) {
 function restLabel(r: RestState, l: Light): string {
   if (r.mode === 'snapshot') return 'wie vorher';
   if (r.mode === 'off') return 'aus';
+  if (r.mode === 'saved') return 'gemerkter Standard';
   if (r.mode === 'color') return `${r.color} ${r.brightness} %`;
   const nativeId = r.nativeId;
   return l.nativeEffects.find((n) => n.id === nativeId)?.name ?? 'Effekt';
@@ -404,6 +449,7 @@ function LightEditor({ light, onClose }: { light: Light; onClose: () => void }) 
             }}
           >
             <option value="snapshot">Wie vor dem Alert</option>
+            {l.restState.mode === 'saved' && <option value="saved">Gemerkter Standard</option>}
             <option value="off">Aus</option>
             <option value="color">Feste Farbe</option>
             <option value="native" disabled={l.nativeEffects.length === 0}>

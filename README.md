@@ -101,7 +101,7 @@ Beim ersten Öffnen legst du ein Passwort fest. Danach in **Einstellungen → St
 | **🏭 Hersteller-Effekte** | Twinkly-Movies, Playlists und eingebaute Effekte · Govee-App-Szenen (lokal per `ptReal`) · amaran-Effekte, Presets, Quickshots und Szenen · Hue-Szenen (auch dynamisch) und Lampen-Effekte wie Kerze und Kaminfeuer · Home-Assistant-Effekte, Szenen und Skripte |
 | **💶 Betrag als Parameter** | Helligkeit, Füllstand oder Dauer wachsen mit der Höhe der Spende oder der Bits |
 | **🎨 Farbe aus dem Chat** | Kanalpunkte „Farbe wählen: blau“ oder `!farbe #ff00ff` färben die Lichter (Farbwörter auf Deutsch/Englisch und Hex) |
-| **💡 Lichter** | Twinkly (Echtzeit pro LED), Govee LAN, amaran Desktop, Philips Hue (Lampen, Räume, Zonen), Atomos Sun Dragon und DMX-Lichter über Art-Net, Home Assistant, Webhook, **virtuelle Lichter** zum Testen. Gerätesuche im Netz, Gruppen über Hersteller hinweg, Ruhezustand je Licht (wie vorher / aus / Farbe / Hersteller-Effekt). |
+| **💡 Lichter** | Twinkly (Echtzeit pro LED), Govee LAN, amaran Desktop, Philips Hue (Lampen, Räume, Zonen), Atomos Sun Dragon und DMX-Lichter über Art-Net, Home Assistant, Webhook, **virtuelle Lichter** zum Testen. Gerätesuche im Netz, Gruppen über Hersteller hinweg, Ruhezustand je Licht (wie vorher / gemerkter Standard / aus / Farbe / Hersteller-Effekt). |
 | **🛡️ Sicherheit** | Flacker-Schutz (Standard: max. 3 Blitze/s), Bildlicht-Sperre, Ruhezeiten, Pause, Alles stoppen, Verwerfen alter Events nach einem Reconnect, Limit für die Warteschlange, Login mit Passwort |
 | **📡 Live** | Feed mit Status je Event, Anzeige „läuft gerade“ mit Fortschritt, Warteschlange, erneut abspielen, Testevents mit einem Klick, virtuelle LED-Streifen |
 | **🧰 Betrieb** | Docker/Compose mit Synology-Auto-Update (Aufgabenplaner, Rollback), Windows- und Mac-Skripte mit Autostart und Update, PWA fürs iPad/iPhone, Backup/Import als JSON (ohne Geheimnisse), CI mit Tests |
@@ -396,6 +396,9 @@ Alle Endpunkte liegen unter `/api`, Anmeldung per Session-Cookie.
 | `POST` | `/api/stop` · `/api/pause` | Alles stoppen · Pause |
 | `POST` | `/api/lights/:id/natives/refresh` · `/import` | Hersteller-Effekte einlesen oder importieren |
 | `GET` | `/api/discover/{twinkly,govee,homeassistant,amaran,artnet}` | Geräte finden |
+| `POST` | `/api/rest/capture` | Jetzigen Zustand aller Lichter als Standard merken |
+| `POST` | `/api/rest/apply` | Alle Lichter in ihren Ruhezustand bringen |
+| `GET` | `/api/lights/:id/state` | Zustand eines Lichts auslesen |
 | `POST` | `/api/artnet/test` | DMX-Kanäle 2 Sekunden voll aufdrehen (`{ host, universe, channels }`) |
 | `GET/POST` | `/api/export` · `/api/import` | Sicherung |
 | `WS` | `/api/live` | Live-Events, Status, virtuelle LEDs |

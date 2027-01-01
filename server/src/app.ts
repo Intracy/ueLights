@@ -425,6 +425,58 @@ export async function buildApp() {
     return res;
   });
 
+  /** Zustand auslesen, ohne etwas zu ändern */
+  app.get<{ Params: { id: string } }>('/api/lights/:id/state', async (req, reply) => {
+    const light = findLight(req.params.id);
+    if (!light) return fail(reply, 404, 'Licht nicht gefunden');
+    try {
+      return { state: await player.readState(light) };
+    } catch (err) {
+      return fail(reply, 502, (err as Error).message);
+    }
+  });
+
+  /**
+   * Aktuellen Zustand als festen Standard merken (alle aktiven Lichter oder nur lightIds).
+   * Nicht auslesbare Lichter (DMX) behalten ihre feste Farbe; ohne feste Farbe stehen sie in „missing“.
+   */
+  app.post<{ Body: { lightIds?: string[] } | null }>('/api/rest/capture', async (req, reply) => {
+    if (engine.nowPlaying) return fail(reply, 409, 'Gerade läuft ein Alert, bitte gleich noch einmal versuchen');
+    const ids = req.body?.lightIds;
+    const targets = store.data.lights.filter((l) => (ids ? ids.includes(l.id) : l.enabled));
+    const savedAt = new Date().toISOString();
+    const saved: string[] = [];
+    const missing: Array<{ name: string; reason: string }> = [];
+    await Promise.all(
+      targets.map(async (l) => {
+        try {
+          const state = await player.readState(l);
+          if (state !== null) {
+            const cur = findLight(l.id);
+            if (!cur) return;
+            saveLight({ ...cur, restState: { mode: 'saved', state, savedAt } });
+            saved.push(l.name);
+          } else if (l.restState.mode === 'color') saved.push(l.name);
+          else missing.push({ name: l.name, reason: 'lässt sich nicht auslesen, bitte „Feste Farbe“ wählen' });
+        } catch (err) {
+          missing.push({ name: l.name, reason: (err as Error).message });
+        }
+      }),
+    );
+    return { saved, missing, lights: store.data.lights };
+  });
+
+  /** Alle Lichter in ihren Ruhezustand bringen */
+  app.post('/api/rest/apply', async (_req, reply) => {
+    if (engine.nowPlaying) return fail(reply, 409, 'Gerade läuft ein Alert, danach passiert das von selbst');
+    await Promise.all(
+      store.data.lights
+        .filter((l) => l.enabled && l.restState.mode !== 'snapshot' && !(S().safety.lockSceneLights && l.role === 'scene'))
+        .map((l) => player.applyRest(l, registry.get(l))),
+    );
+    return { ok: true };
+  });
+
   app.post<{ Params: { id: string } }>('/api/lights/:id/identify', async (req, reply) => {
     const light = findLight(req.params.id);
     if (!light) return fail(reply, 404, 'Licht nicht gefunden');
