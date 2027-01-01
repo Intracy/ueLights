@@ -7,6 +7,8 @@ export interface DriverCapabilities {
   color: boolean;
   /** Hersteller-Effekte abspielbar */
   native: boolean;
+  /** Verträgt Farbbefehle in voller Bildrate (sonst gilt „Farbbefehle pro s“) */
+  fast?: boolean;
 }
 
 export interface PlayContext {

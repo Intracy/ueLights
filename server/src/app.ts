@@ -148,6 +148,14 @@ export async function buildApp() {
         detail: registry.govee.error ?? 'UDP 4001–4003',
       });
     }
+    if (store.data.lights.some((l) => l.connector === 'artnet')) {
+      conns.push({
+        id: 'artnet',
+        label: 'Atomos / DMX',
+        state: registry.artnet.error ? 'error' : 'ok',
+        detail: registry.artnet.error ?? 'Art-Net, UDP 6454',
+      });
+    }
     return {
       connections: conns,
       nowPlaying: engine.nowPlaying,
@@ -366,6 +374,16 @@ export async function buildApp() {
     });
   }
 
+  /** Ruhezustand eines DMX-Lichts zeigen: Ruhefarbe senden oder, falls es noch leuchtet, ausschalten */
+  const showRest = async (light: Light) => {
+    if (engine.nowPlaying) return; // der laufende Alert setzt den Ruhezustand am Ende selbst
+    const driver = registry.get(light);
+    if (light.enabled && light.restState.mode === 'color') await player.applyRest(light, driver);
+    else if (!light.enabled || light.restState.mode === 'off') {
+      if (await driver.snapshot()) await driver.off();
+    }
+  };
+
   crud<Alert>('alerts', () => store.data.alerts, (v) => (store.data.alerts = v), 'al');
   crud<Effect>('effects', () => store.data.effects, (v) => (store.data.effects = v), 'fx');
   crud<Group>('groups', () => store.data.groups, (v) => (store.data.groups = v), 'grp');
@@ -379,6 +397,8 @@ export async function buildApp() {
     if (!item) return;
     if (item.connector === 'govee') registry.govee.start();
     const driver = registry.get(item);
+    // DMX-Lichter haben kein eigenes Gedächtnis: Ruhefarbe gleich beim Speichern zeigen
+    if (item.connector === 'artnet' && item.config.host && (item.role !== 'scene' || !S().safety.lockSceneLights)) void showRest(item);
     // Twinkly: LED-Anzahl und Stränge gleich beim Speichern vom Gerät lesen
     if (item.connector === 'twinkly' && item.config.host) {
       driver
@@ -504,6 +524,18 @@ export async function buildApp() {
   // Geräte finden
   app.get('/api/discover/twinkly', async () => discoverTwinkly());
   app.get('/api/discover/govee', async () => registry.govee.scan());
+  app.get('/api/discover/artnet', async () => registry.artnet.scan());
+  /** Einzelne DMX-Kanäle kurz voll aufdrehen, um die Belegung eines Lichts herauszufinden */
+  app.post<{ Body: { host?: string; universe?: number; channels?: number[] } }>('/api/artnet/test', async (req, reply) => {
+    const { host, universe = 0, channels = [] } = req.body ?? {};
+    const inRange = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+    if (typeof host !== 'string' || !/^[\w.-]+$/.test(host)) return fail(reply, 400, 'IP-Adresse fehlt');
+    if (!inRange(universe, 0, 32767)) return fail(reply, 400, 'Universum muss zwischen 0 und 32767 liegen');
+    if (!Array.isArray(channels) || !channels.length || channels.length > 8 || !channels.every((c) => inRange(c, 1, 512)))
+      return fail(reply, 400, 'Kanal muss zwischen 1 und 512 liegen');
+    registry.artnet.testChannels(host, universe, channels);
+    return { ok: true };
+  });
   app.get('/api/discover/homeassistant', async (_req, reply) => {
     if (registry.ha.status.state !== 'ok') return fail(reply, 503, 'Home Assistant ist nicht verbunden');
     return registry.ha.entities();
@@ -689,6 +721,10 @@ export async function buildApp() {
 
   app.addHook('onReady', async () => {
     restartConnections();
+    // Nach einem Neustart sollen DMX-Lichter wieder in ihrer Ruhefarbe leuchten
+    for (const l of store.data.lights) {
+      if (l.connector === 'artnet' && l.enabled && l.config.host && (l.role !== 'scene' || !S().safety.lockSceneLights)) void showRest(l);
+    }
   });
   app.addHook('onClose', async () => {
     se.stop();

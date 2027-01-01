@@ -1,5 +1,6 @@
 import type { Light, Settings } from '@uelights/shared';
 import { AmaranClient, AmaranDriver } from './amaran.js';
+import { ArtNetDriver, ArtNetHub } from './artnet.js';
 import { GoveeDriver, GoveeLan } from './govee.js';
 import { HomeAssistantClient, HomeAssistantDriver } from './homeassistant.js';
 import { HueClient, HueDriver } from './hue.js';
@@ -7,10 +8,11 @@ import { TwinklyDriver } from './twinkly.js';
 import type { LightDriver } from './types.js';
 import { VirtualDriver, WebhookDriver } from './virtual.js';
 
-/** Hält je Licht einen Treiber und die gemeinsamen Verbindungen (Govee-UDP, amaran, Hue, Home Assistant). */
+/** Hält je Licht einen Treiber und die gemeinsamen Verbindungen (Govee-UDP, Art-Net, amaran, Hue, Home Assistant). */
 export class DriverRegistry {
   private drivers = new Map<string, { driver: LightDriver; key: string }>();
   readonly govee = new GoveeLan();
+  readonly artnet = new ArtNetHub();
   readonly amaran: AmaranClient;
   readonly ha: HomeAssistantClient;
   readonly hue: HueClient;
@@ -52,6 +54,8 @@ export class DriverRegistry {
         return new AmaranDriver(light, this.amaran, () => this.getSettings().amaran);
       case 'hue':
         return new HueDriver(light, this.hue, () => this.getSettings().colorCommandRate);
+      case 'artnet':
+        return new ArtNetDriver(light, this.artnet);
       case 'homeassistant':
         return new HomeAssistantDriver(light, this.ha);
       case 'webhook':
@@ -68,6 +72,8 @@ export class DriverRegistry {
   }
 
   stopAll(): void {
+    // Zuerst, damit DMX-Lichter beim Neustart ihren Stand halten
+    this.artnet.stop();
     for (const { driver } of this.drivers.values()) driver.dispose?.();
     this.govee.stop();
     this.amaran.stop();

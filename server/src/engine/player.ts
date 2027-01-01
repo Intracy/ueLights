@@ -190,7 +190,8 @@ export class Player {
     const settings = this.deps.getSettings();
     const ratio = amountRatio(effect.amountMapping, req.event?.amount);
     const realtime = driver.capabilities.realtime && !!driver.sendFrame;
-    const fps = realtime ? Math.max(5, Math.min(40, settings.realtimeFps)) : Math.max(1, Math.min(10, settings.colorCommandRate));
+    const fast = !!driver.capabilities.fast;
+    const fps = realtime || fast ? Math.max(5, Math.min(40, settings.realtimeFps)) : Math.max(1, Math.min(10, settings.colorCommandRate));
     const interval = 1000 / fps;
     // Erst den Echtzeitmodus vorbereiten: dabei lernt der Treiber die echte LED-Anzahl
     if (realtime) await driver.beginRealtime?.();
@@ -207,7 +208,7 @@ export class Player {
         await driver.sendFrame!(frame.leds);
       } else {
         const { color, brightness } = splitBrightness(frame.solid);
-        if (!sameColor(last, color) || Math.abs(brightness - lastB) >= 2) {
+        if (!sameColor(last, color) || Math.abs(brightness - lastB) >= (fast ? 1 : 2)) {
           await driver.setColor(color, brightness);
           last = color;
           lastB = brightness;

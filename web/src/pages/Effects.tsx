@@ -185,7 +185,7 @@ function NativeEffects() {
   const { lights, run, setLightLocal } = useData();
   const [filter, setFilter] = useState<ConnectorType | 'all'>('all');
   const [importFor, setImportFor] = useState<Light | null>(null);
-  const capable = lights.filter((l) => l.connector !== 'virtual');
+  const capable = lights.filter((l) => l.connector !== 'virtual' && l.connector !== 'artnet');
   const connectors = [...new Set(capable.map((l) => l.connector))];
   const shown = capable.filter((l) => filter === 'all' || l.connector === filter);
 

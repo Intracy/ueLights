@@ -35,6 +35,7 @@ const lights = [
   L('li_govee_tisch', 'Govee Schreibtisch', 'govee', { ip: '192.168.178.62', sku: 'H61A8' }, nat('scene', ['Gaming', 'Neon', 'Ozean'])),
   L('li_amaran_deko', 'amaran 60x Deko', 'amaran', { nodeId: 'A1B2C3' }, nat('effect', ['Fire', 'Lightning', 'Cop Car', 'TV', 'Party', 'Pulsing'])),
   L('li_amaran_key', 'amaran Key (Bildlicht)', 'amaran', { nodeId: 'D4E5F6' }, [], { role: 'scene' }),
+  L('li_atomos', 'Atomos Sun Dragon', 'artnet', { host: '192.168.178.29', dmxUniverse: 0, dmxAddress: 1, dmxChannels: 'Rot, Grün, Blau, Amber, Weiß' }, [], { restState: { mode: 'off' } }),
   L('li_ha_lampe', 'Stehlampe (Home Assistant)', 'homeassistant', { entityId: 'light.stehlampe' }, nat('ha-effect', ['Colorloop', 'Candle', 'Sunrise'])),
 ];
 
