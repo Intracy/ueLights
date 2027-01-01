@@ -107,12 +107,15 @@ describe('Art-Net', () => {
 
   it('drosselt schnelle Farbwechsel und endet beim neuesten Stand', async () => {
     const d = new ArtNetDriver(light(), hub);
+    const start = Date.now();
     for (let i = 1; i <= 50; i++) {
       await d.setColor({ r: i, g: 0, b: 0 }, 100);
       await wait(1);
     }
     await wait(40);
-    expect(dmx.length).toBeLessThan(12);
+    // An der vergangenen Zeit gemessen, weil Windows-Timer gröber laufen (höchstens ein Paket je 20 ms)
+    expect(dmx.length).toBeLessThan(50);
+    expect(dmx.length).toBeLessThanOrEqual((Date.now() - start) / 18 + 2);
     expect(dmx.at(-1)!.data[0]).toBe(50);
   });
 
