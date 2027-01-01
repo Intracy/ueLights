@@ -84,6 +84,50 @@ export function SettingsPage() {
             <Switch checked={s.streamelements.topics.tips} onChange={(v) => up('streamelements', { topics: { ...s.streamelements.topics, tips: v } })} label="Zusätzlich channel.tips (Duplikate werden gefiltert)" />
           </section>
 
+          <section className="card">
+            <div className="row">
+              <h2 className="grow">TipeeeStream</h2>
+              <StatusText state={conn('tipeeestream')?.state} detail={conn('tipeeestream')?.detail} />
+            </div>
+            <Switch checked={s.tipeeestream.enabled} onChange={(v) => up('tipeeestream', { enabled: v })} label="Verbindung aktiv" />
+            <Field
+              label="API-Key"
+              hint={
+                settings.meta.tipeeeKeyFromEnv ? (
+                  'Wird per Umgebungsvariable TIPEEE_API_KEY gesetzt.'
+                ) : (
+                  <>
+                    Zu finden unter{' '}
+                    <a href="https://www.tipeeestream.com/dashboard/api-key" target="_blank" rel="noreferrer">
+                      tipeeestream.com/dashboard/api-key
+                    </a>
+                    . Bleibt nur auf diesem Server.
+                  </>
+                )
+              }
+            >
+              {/* Bewusst kein Passwortfeld: Sonst trägt der Passwortmanager ungefragt ein fremdes Passwort ein */}
+              <input
+                type="text"
+                name="tipeee-schluessel"
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                data-1p-ignore
+                data-lpignore="true"
+                data-bwignore
+                style={{ WebkitTextSecurity: 'disc' } as React.CSSProperties}
+                value={s.tipeeestream.apiKey}
+                disabled={settings.meta.tipeeeKeyFromEnv}
+                onChange={(e) => up('tipeeestream', { apiKey: e.target.value })}
+              />
+            </Field>
+            <span className="small muted">
+              Übernimmt nur Spenden. Sie kommen live und werden zusätzlich alle 15 Sekunden mit der Spendenliste abgeglichen, jede löst nur einmal aus. Im Alert-Builder wählst du je Alert,
+              ob er auf alle Spenden oder nur auf TipeeeStream reagiert.
+            </span>
+          </section>
+
           <TwitchSection
             tw={s.twitch}
             loggedIn={!!settings.twitch.accessToken}
@@ -112,7 +156,7 @@ export function SettingsPage() {
               ]}
             />
             <p className="small muted" style={{ margin: 0 }}>
-              <strong>Automatisch</strong> (Standard): Eingehende StreamElements-Alerts lösen die passenden Licht-Alerts sofort aus.{' '}
+              <strong>Automatisch</strong> (Standard): Eingehende Alerts lösen die passenden Licht-Alerts sofort aus.{' '}
               <strong>Manuell</strong>: Passende Alerts warten im Live-Feed, bis du sie freigibst oder verwirfst. Einzelne Alerts können das im Alert-Builder übersteuern.
             </p>
           </section>

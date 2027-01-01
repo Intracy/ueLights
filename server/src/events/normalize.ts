@@ -146,6 +146,34 @@ export function normalizeTip(msg: Obj, settings: Settings['events']): NormalizeR
   return { event, skipReason: conv.skip ? `Spende in Fremdwährung ${currency} wird ignoriert` : undefined };
 }
 
+/** Wandelt ein Ereignis von TipeeeStream. Nur Spenden, alles andere wird ignoriert. */
+export function normalizeTipeee(raw: unknown, settings: Settings['events']): NormalizeResult | null {
+  if (!isObj(raw) || raw.type !== 'donation') return null;
+  const p = isObj(raw.parameters) ? raw.parameters : {};
+  const amountRaw = num(p.amount) ?? num(raw['parameters.amount']);
+  if (amountRaw === undefined || amountRaw <= 0 || amountRaw > 10_000_000) return null;
+  const currency = typeof p.currency === 'string' && /^[A-Z]{3}$/.test(p.currency) ? p.currency : 'EUR';
+  const conv = convertCurrency(amountRaw, currency, settings);
+  // TipeeeStream schreibt +0100, das versteht nicht jede Umgebung
+  const created = Date.parse(String(raw.created_at ?? '').replace(/([+-]\d\d)(\d\d)$/, '$1:$2'));
+  const key = str(raw.id) ?? str(raw.ref) ?? `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  const event: NormalizedEvent = {
+    id: `tipeee_${key}`.slice(0, 120),
+    source: 'tipeeestream',
+    type: 'tip',
+    rawType: 'donation',
+    user: str(p.username)?.trim().slice(0, 100) ?? 'Anonym',
+    amount: conv.amount,
+    originalAmount: amountRaw,
+    currency,
+    message: str(p.message)?.slice(0, 1000),
+    isTest: false,
+    ts: new Date(Number.isFinite(created) ? created : Date.now()).toISOString(),
+    raw,
+  };
+  return { event, skipReason: conv.skip ? `Spende in Fremdwährung ${currency} wird ignoriert` : undefined };
+}
+
 /** Wandelt eine Chat-Nachricht (channel.chat.message). */
 export function normalizeChat(msg: Obj): NormalizeResult | null {
   const data = isObj(msg.data) ? msg.data : {};

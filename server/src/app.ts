@@ -29,6 +29,7 @@ import { AlertEngine } from './engine/engine.js';
 import { Player } from './engine/player.js';
 import { EventPipeline } from './events/pipeline.js';
 import { channelIdFromJwt, StreamElementsSource } from './sources/streamelements.js';
+import { TipeeeStreamSource } from './sources/tipeeestream.js';
 import { TwitchAuth, TwitchSource } from './sources/twitch.js';
 import { Store } from './store.js';
 
@@ -104,6 +105,16 @@ export async function buildApp() {
     pushState,
     app.log,
   );
+  const tipeee = new TipeeeStreamSource(
+    S,
+    config.tipeeeKey,
+    (res) => {
+      const { event, drop } = pipeline.process(res);
+      engine.handle(event, drop);
+    },
+    pushState,
+    app.log,
+  );
   const twitchAuth = new TwitchAuth(
     () => S().twitch,
     (patch) => {
@@ -128,7 +139,7 @@ export async function buildApp() {
   );
 
   function liveState(): LiveState {
-    const conns = [se.status, twitch.status, registry.ha.status, registry.amaran.status, registry.hue.status];
+    const conns = [se.status, tipeee.status, twitch.status, registry.ha.status, registry.amaran.status, registry.hue.status];
     if (store.data.lights.some((l) => l.connector === 'govee')) {
       conns.push({
         id: 'govee',
@@ -149,6 +160,7 @@ export async function buildApp() {
 
   const restartConnections = () => {
     se.restart();
+    tipeee.restart();
     twitch.restart();
     registry.ha.restart();
     registry.amaran.restart();
@@ -212,6 +224,7 @@ export async function buildApp() {
     const s = structuredClone(S());
     const jwt = config.seJwt || s.streamelements.jwt;
     s.streamelements.jwt = mask(s.streamelements.jwt);
+    s.tipeeestream.apiKey = mask(s.tipeeestream.apiKey);
     s.homeassistant.token = mask(s.homeassistant.token);
     s.amaran.apiKey = mask(s.amaran.apiKey);
     s.hue.appKey = mask(s.hue.appKey);
@@ -222,6 +235,7 @@ export async function buildApp() {
       ...s,
       meta: {
         jwtFromEnv: !!config.seJwt,
+        tipeeeKeyFromEnv: !!config.tipeeeKey,
         haTokenFromEnv: !!config.haToken,
         amaranKeyFromEnv: !!config.amaranKey,
         twitchLogin: twitchAuth.pending
@@ -249,6 +263,9 @@ export async function buildApp() {
     const next = req.body;
     const cur = S();
     if (!next.streamelements.jwt || next.streamelements.jwt.startsWith(MASK)) next.streamelements.jwt = cur.streamelements.jwt;
+    next.tipeeestream = { ...cur.tipeeestream, ...(next.tipeeestream ?? {}) };
+    next.tipeeestream.apiKey = String(next.tipeeestream.apiKey ?? '').trim();
+    if (next.tipeeestream.apiKey.startsWith(MASK)) next.tipeeestream.apiKey = cur.tipeeestream.apiKey;
     if (!next.homeassistant.token || next.homeassistant.token.startsWith(MASK)) next.homeassistant.token = cur.homeassistant.token;
     if (next.amaran.apiKey === undefined || next.amaran.apiKey.startsWith(MASK)) next.amaran.apiKey = cur.amaran.apiKey;
     if (next.amaran?.url) next.amaran.url = normalizeWsUrl(next.amaran.url);
@@ -266,8 +283,8 @@ export async function buildApp() {
     next.safety = { ...next.safety, paused: cur.safety.paused };
     if (next.triggerMode !== 'auto' && next.triggerMode !== 'manual') next.triggerMode = cur.triggerMode;
     const reconnect =
-      JSON.stringify([cur.streamelements, cur.homeassistant, cur.amaran, cur.hue, cur.twitch]) !==
-      JSON.stringify([next.streamelements, next.homeassistant, next.amaran, next.hue, next.twitch]);
+      JSON.stringify([cur.streamelements, cur.tipeeestream, cur.homeassistant, cur.amaran, cur.hue, cur.twitch]) !==
+      JSON.stringify([next.streamelements, next.tipeeestream, next.homeassistant, next.amaran, next.hue, next.twitch]);
     store.data.settings = next;
     store.commit();
     if (reconnect) restartConnections();
@@ -448,7 +465,9 @@ export async function buildApp() {
   });
 
   app.post<{ Body: Partial<NormalizedEvent> & { type: EventType } }>('/api/test-event', async (req) => {
-    const ev = testEvent(req.body);
+    // Spenden lassen sich als StreamElements- oder TipeeeStream-Spende testen
+    const { source } = req.body;
+    const ev = { ...testEvent(req.body), source: source === 'streamelements' || source === 'tipeeestream' ? source : ('test' as const) };
     engine.handle(ev);
     return { ok: true, event: ev };
   });
@@ -459,7 +478,6 @@ export async function buildApp() {
     const ev: NormalizedEvent = {
       ...entry.event,
       id: newId('replay'),
-      source: entry.event.source === 'streamelements' ? 'manual' : entry.event.source,
       ts: new Date().toISOString(),
       raw: undefined,
     };
@@ -599,6 +617,7 @@ export async function buildApp() {
   app.get('/api/export', async (_req, reply) => {
     const s = structuredClone(S()) as Settings;
     const { jwt: _jwt, ...seRest } = s.streamelements;
+    const { apiKey: _tk, ...tsRest } = s.tipeeestream;
     const { token: _tok, ...haRest } = s.homeassistant;
     const { apiKey: _ak, ...amRest } = s.amaran;
     const { appKey: _hk, clientKey: _hc, certFingerprint: _hf, ...hueRest } = s.hue;
@@ -610,7 +629,7 @@ export async function buildApp() {
       effects: store.data.effects,
       lights: store.data.lights,
       groups: store.data.groups,
-      settings: { ...s, streamelements: seRest, homeassistant: haRest, amaran: amRest as Settings['amaran'], hue: hueRest as Settings['hue'], twitch: twRest as Settings['twitch'] },
+      settings: { ...s, streamelements: seRest, tipeeestream: tsRest, homeassistant: haRest, amaran: amRest as Settings['amaran'], hue: hueRest as Settings['hue'], twitch: twRest as Settings['twitch'] },
     };
     reply.header('Content-Disposition', `attachment; filename="uelights-backup-${new Date().toISOString().slice(0, 10)}.json"`);
     return backup;
@@ -627,6 +646,7 @@ export async function buildApp() {
       store.data.settings = {
         ...(b.settings as unknown as Settings),
         streamelements: { ...b.settings.streamelements, jwt: cur.streamelements.jwt },
+        tipeeestream: { ...cur.tipeeestream, ...(b.settings.tipeeestream ?? {}), apiKey: cur.tipeeestream.apiKey },
         homeassistant: { ...b.settings.homeassistant, token: cur.homeassistant.token },
         amaran: { ...cur.amaran, ...b.settings.amaran, apiKey: cur.amaran.apiKey },
         hue: { ...cur.hue, ...(b.settings.hue ?? {}), appKey: cur.hue.appKey, clientKey: cur.hue.clientKey, certFingerprint: cur.hue.certFingerprint },
@@ -672,6 +692,7 @@ export async function buildApp() {
   });
   app.addHook('onClose', async () => {
     se.stop();
+    tipeee.stop();
     twitch.stop();
     registry.stopAll();
     store.flush();

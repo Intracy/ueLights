@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { EVENT_TYPE_LABELS, EVENT_AMOUNT_UNIT, type EventLogEntry, type EventType, type NormalizedEvent } from '@uelights/shared';
+import { DONATION_SOURCE_LABELS, EVENT_TYPE_LABELS, EVENT_AMOUNT_UNIT, type DonationSource, type EventLogEntry, type EventType, type NormalizedEvent } from '@uelights/shared';
 import { api } from '../api';
 import { useData } from '../data';
-import { Field, Icon, LedStrip, NumberInput, TopBar, formatAgo } from '../ui';
+import { Field, Icon, LedStrip, NumberInput, Segmented, TopBar, formatAgo } from '../ui';
 
 export const EVENT_ICONS: Record<EventType, string> = {
   tip: 'euro',
@@ -70,7 +70,12 @@ export function LivePage() {
   const progress = np ? Math.min(100, ((now - np.startedAt) / Math.max(1, np.durationMs)) * 100) : 0;
   const virtual = lights.filter((l) => l.connector === 'virtual' && l.enabled);
   const pending = log.filter((e) => e.outcome.status === 'pending').slice().reverse();
-  const fire = (ev: Partial<NormalizedEvent> & { type: EventType }) => run(() => api.post('/api/test-event', ev));
+  // Testspenden kommen aus der gewählten Quelle, damit auch Alerts nur für TipeeeStream oder StreamElements reagieren
+  const active = (id: string) => live.connections.some((c) => c.id === id && c.state !== 'disabled');
+  const [picked, setPicked] = useState<DonationSource | null>(null);
+  const tipSource: DonationSource = picked ?? (active('tipeeestream') ? 'tipeeestream' : 'streamelements');
+  const fire = (ev: Partial<NormalizedEvent> & { type: EventType }) =>
+    run(() => api.post('/api/test-event', ev.type === 'tip' ? { ...ev, source: tipSource } : ev));
 
   return (
     <>
@@ -107,7 +112,7 @@ export function LivePage() {
                 {live.paused
                   ? 'Alerts sind pausiert – Events werden nur protokolliert.'
                   : live.triggerMode === 'auto'
-                    ? 'Automatisch: Eingehende StreamElements-Alerts lösen die Lichter sofort aus.'
+                    ? 'Automatisch: Eingehende Alerts lösen die Lichter sofort aus.'
                     : 'Manuell: Passende Alerts warten unten auf deine Freigabe.'}
               </span>
               <span className="mono small muted">Warteschlange {live.queueLength}</span>
@@ -204,6 +209,7 @@ export function LivePage() {
                     <div className="grow" style={{ display: 'flex', flexDirection: 'column' }}>
                       <span>
                         {summary(e.event)}
+                        {e.event.source === 'tipeeestream' && <span className="tag" style={{ marginLeft: 8 }}>{DONATION_SOURCE_LABELS.tipeeestream}</span>}
                         {e.event.isTest && <span className="tag" style={{ marginLeft: 8 }}>TEST</span>}
                       </span>
                       <span className={`small ${st.cls}`}>
@@ -227,6 +233,18 @@ export function LivePage() {
             <p className="small muted" style={{ margin: 0 }}>
               Testevents laufen durch dieselbe Logik wie echte Events (auch Automatisch/Manuell). Alerts reagieren nur, wenn „Testevents zulassen“ aktiv ist.
             </p>
+            <div className="row" style={{ gap: 8 }}>
+              <span className="small">Spenden senden als</span>
+              <Segmented
+                label="Spenden senden als"
+                value={tipSource}
+                onChange={setPicked}
+                options={[
+                  { value: 'streamelements', label: DONATION_SOURCE_LABELS.streamelements },
+                  { value: 'tipeeestream', label: DONATION_SOURCE_LABELS.tipeeestream },
+                ]}
+              />
+            </div>
             <div className="row" style={{ gap: 8 }}>
               {QUICK.map((q) => (
                 <button key={q.label} className="chip" onClick={() => fire(q.ev)}>
