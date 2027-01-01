@@ -62,3 +62,82 @@ describe('Verkettete Blöcke', () => {
     expect(offs()).toBe(1); // danach Ruhezustand „aus“
   });
 });
+
+/** Lampe, die wie echte Geräte direkt nach einem Befehl noch den alten Zustand meldet */
+function lamp(rest: Light['restState'], lossy = true) {
+  let shown = 'standard';
+  let reported = 'standard';
+  const log: string[] = [];
+  const show = (v: string) => {
+    shown = v;
+    log.push(v);
+    setTimeout(() => (reported = v), 60);
+  };
+  const driver = {
+    capabilities: { realtime: false, color: true, native: false, lossy },
+    ledCount: () => 1,
+    setColor: async (c: Rgb) => show(`farbe ${Math.round(c.r)}`),
+    off: async () => show('aus'),
+    snapshot: async () => reported,
+    restore: async (s: unknown) => show(String(s)),
+  };
+  const l = { ...light, connector: 'hue', restState: rest } as Light;
+  const player = new Player(
+    { registry: { get: () => driver } as never, getLights: () => [l], getGroups: () => [], getEffects: () => [], getSettings: () => ({ ...structuredClone(DEFAULT_SETTINGS), colorCommandRate: 10 }), warn: () => undefined },
+    { settleMs: 120, chainMs: 1000 },
+  );
+  const play = (c = '#ff0000') => player.play({ alerts: [{ alert: alertWith([block('a', 0, 150, c)]) }] }, new AbortController().signal, 'restore');
+  return { l, player, play, log, shown: () => shown, set: (v: string) => ((shown = v), (reported = v)) };
+}
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe('Zustand nach dem Alert', () => {
+  it('kehrt auch bei Alerts direkt hintereinander zum Zustand vor dem ersten zurück', async () => {
+    const x = lamp({ mode: 'snapshot' });
+    await x.play();
+    await x.play('#800000');
+    await x.play();
+    expect(x.shown()).toBe('standard');
+  });
+
+  it('liest den Zustand nach einer Pause neu, wenn das Licht von Hand umgestellt wurde', async () => {
+    const x = lamp({ mode: 'snapshot' });
+    await x.play();
+    await wait(1050);
+    x.set('abendlicht');
+    await x.play();
+    expect(x.shown()).toBe('abendlicht');
+  });
+
+  it('sendet den Ruhezustand bei Funklampen ein zweites Mal, aber nie in einen neuen Alert hinein', async () => {
+    const x = lamp({ mode: 'saved', state: 'gemerkt', savedAt: '' });
+    await x.play();
+    expect(x.log.filter((v) => v === 'gemerkt')).toHaveLength(1);
+    await wait(180);
+    expect(x.log.filter((v) => v === 'gemerkt')).toHaveLength(2);
+    x.log.length = 0;
+    await x.play();
+    await x.play();
+    expect(x.log.filter((v) => v === 'gemerkt')).toHaveLength(2);
+    const sicher = lamp({ mode: 'saved', state: 'gemerkt', savedAt: '' }, false);
+    await sicher.play();
+    await wait(180);
+    expect(sicher.log.filter((v) => v === 'gemerkt')).toHaveLength(1);
+  });
+
+  it('geht immer zum gemerkten Standard, auch wenn das Licht vorher anders stand', async () => {
+    const x = lamp({ mode: 'saved', state: 'gemerkt', savedAt: '' });
+    x.set('verstellt');
+    await x.play();
+    expect(x.shown()).toBe('gemerkt');
+  });
+
+  it('merkt keinen Zustand, während ein Effekt läuft', async () => {
+    const x = lamp({ mode: 'snapshot' });
+    const p = x.play();
+    await expect(x.player.readState(x.l)).rejects.toThrow('läuft ein Effekt');
+    await p;
+    await wait(80);
+    expect(await x.player.readState(x.l)).toBe('standard');
+  });
+});

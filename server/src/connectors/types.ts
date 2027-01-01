@@ -9,6 +9,8 @@ export interface DriverCapabilities {
   native: boolean;
   /** Verträgt Farbbefehle in voller Bildrate (sonst gilt „Farbbefehle pro s“) */
   fast?: boolean;
+  /** Befehle können unterwegs verloren gehen (Funk, UDP): Ruhezustand kurz danach noch einmal senden */
+  lossy?: boolean;
 }
 
 export interface PlayContext {

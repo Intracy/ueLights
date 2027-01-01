@@ -118,6 +118,34 @@ describe('Hue', () => {
     c.stop();
   });
 
+  it('stellt Weißton, Effekt, Verlauf und dynamische Szene wieder her', async () => {
+    const c = new HueClient(() => settings, () => undefined);
+    await c.restart();
+    const d = new HueDriver({ id: 'x', name: 'Regal', connector: 'hue', config: { hueId: 'L1', hueType: 'light' } } as unknown as Light, c, () => 5);
+    const l1 = data.light[0] as Record<string, unknown>;
+    const s1 = data.scene[0] as Record<string, unknown>;
+    const before = structuredClone(l1);
+    const roundtrip = async (patch: Record<string, unknown>) => {
+      Object.assign(l1, structuredClone(before), { gradient: undefined, dynamics: undefined }, patch);
+      const snap = JSON.parse(JSON.stringify(await d.snapshot()));
+      state.puts.length = 0;
+      // Farbbefehl wartet noch, der Ruhezustand kommt hinterher
+      await Promise.all([d.setColor({ r: 255, g: 0, b: 0 }, 90), d.restore(snap)]);
+      return state.puts.map((p) => p.body);
+    };
+    const white = (await roundtrip({ color_temperature: { mirek: 366, mirek_valid: true } })).at(-1)!;
+    expect(white).toMatchObject({ color_temperature: { mirek: 366 } });
+    expect(white).not.toHaveProperty('color');
+    expect((await roundtrip({ effects: { status: 'candle' } })).at(-1)).toMatchObject({ effects: { effect: 'candle' } });
+    const points = [{ color: { xy: { x: 0.2, y: 0.2 } } }, { color: { xy: { x: 0.5, y: 0.4 } } }];
+    expect((await roundtrip({ gradient: { points, mode: 'interpolated_palette' } })).at(-1)).toMatchObject({ gradient: { points } });
+    s1.status = { active: 'dynamic_palette' };
+    expect((await roundtrip({ dynamics: { status: 'dynamic_palette' } })).at(-1)).toMatchObject({ recall: { action: 'dynamic_palette' } });
+    delete s1.status;
+    Object.assign(l1, before, { gradient: undefined, dynamics: undefined });
+    c.stop();
+  });
+
   it('fasst schnelle Raum-Befehle zusammen (höchstens 1 pro Sekunde)', async () => {
     const c = new HueClient(() => settings, () => undefined);
     await c.restart();

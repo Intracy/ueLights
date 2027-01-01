@@ -66,7 +66,42 @@ export interface PlayRequest {
  * Danach wird jedes beteiligte Licht in seinen Ruhezustand versetzt.
  */
 export class Player {
-  constructor(private deps: PlayerDeps) {}
+  /** Zustand vor dem ersten Alert einer Kette; gilt weiter, wenn gleich der nächste folgt */
+  private before = new Map<string, { state: unknown; restoredAt: number }>();
+  /** Zählt Abspielvorgänge, damit Nachzügler keinen neuen Effekt stören */
+  private runs = 0;
+  private busy = 0;
+
+  constructor(private deps: PlayerDeps, private timings = { settleMs: 1500, chainMs: 6000 }) {}
+
+  /**
+   * Zustand vor einem Alert. Direkt nach dem letzten Alert melden viele Lampen noch die Effektfarbe,
+   * deshalb gilt dann der Zustand von vor diesem Alert weiter.
+   */
+  private async readBefore(light: Light, driver: LightDriver): Promise<unknown> {
+    const b = this.before.get(light.id);
+    if (b && Date.now() - b.restoredAt < this.timings.chainMs) return b.state;
+    const state = await driver.snapshot();
+    this.before.set(light.id, { state, restoredAt: Infinity });
+    return state;
+  }
+
+  /** Ruhezustand herstellen und bei Funk-/UDP-Lampen kurz danach noch einmal senden. */
+  private async finish(items: Array<{ light: Light; driver: LightDriver; snapshot?: unknown }>): Promise<void> {
+    await Promise.all(items.map(({ light, driver, snapshot }) => this.applyRest(light, driver, snapshot)));
+    const now = Date.now();
+    for (const { light } of items) {
+      const b = this.before.get(light.id);
+      if (b) b.restoredAt = now;
+    }
+    const again = items.filter(({ driver }) => driver.capabilities.lossy);
+    const run = this.runs;
+    if (!again.length) return;
+    setTimeout(() => {
+      if (this.busy > 0 || run !== this.runs) return;
+      for (const { light, driver, snapshot } of again) void this.applyRest(light, driver, snapshot);
+    }, this.timings.settleMs).unref?.();
+  }
 
   /** Lichter eines Tracks auflösen (Gruppe → Lichter), gesperrte und deaktivierte überspringen. */
   resolveLights(track: Track): Light[] {
@@ -122,6 +157,16 @@ export class Player {
   }
 
   async play(req: PlayRequest, signal: AbortSignal, after: 'restore' | 'hold'): Promise<void> {
+    this.runs++;
+    this.busy++;
+    try {
+      await this.playTracks(req, signal, after);
+    } finally {
+      this.busy--;
+    }
+  }
+
+  private async playTracks(req: PlayRequest, signal: AbortSignal, after: 'restore' | 'hold'): Promise<void> {
     const { tracks } = this.plan(req);
     const lights = new Map<string, { light: Light; driver: LightDriver }>();
     for (const t of tracks) lights.set(t.light.id, { light: t.light, driver: t.driver });
@@ -134,7 +179,7 @@ export class Player {
           .filter(({ light }) => light.restState.mode === 'snapshot')
           .map(async ({ light, driver }) => {
             try {
-              snapshots.set(light.id, await driver.snapshot());
+              snapshots.set(light.id, await this.readBefore(light, driver));
             } catch (err) {
               this.deps.warn(`${light.name}: Zustand nicht lesbar – ${(err as Error).message}`);
             }
@@ -166,9 +211,7 @@ export class Player {
     );
 
     if (after === 'restore' || signal.aborted) {
-      await Promise.all(
-        [...lights.values()].map(({ light, driver }) => this.applyRest(light, driver, snapshots.get(light.id))),
-      );
+      await this.finish([...lights.values()].map(({ light, driver }) => ({ light, driver, snapshot: snapshots.get(light.id) })));
     }
   }
 
@@ -224,6 +267,8 @@ export class Player {
       const rest = light.restState;
       if (rest.mode === 'snapshot') {
         if (snapshot !== undefined) await driver.restore(snapshot);
+      } else if (rest.mode === 'saved') {
+        await driver.restore(rest.state);
       } else if (rest.mode === 'off') {
         await driver.off();
       } else if (rest.mode === 'color') {
@@ -239,18 +284,27 @@ export class Player {
     }
   }
 
+  /** Aktuellen Zustand vom Gerät lesen, um ihn als Standard zu merken (null = nicht auslesbar). */
+  async readState(light: Light): Promise<unknown> {
+    if (this.busy > 0) throw new Error('Gerade läuft ein Effekt, bitte gleich noch einmal versuchen');
+    if (light.connector === 'artnet' || light.connector === 'webhook') return null;
+    return (await this.deps.registry.get(light).snapshot()) ?? null;
+  }
+
   /** Licht kurz blinken lassen, damit man es im Raum findet. */
   async identify(light: Light): Promise<void> {
     const blink: Effect = { ...solidEffect('#ffffff', 100, 3000), id: '__identify', kind: 'strobe', speed: 1.5, brightnessMin: 0 };
-    await this.preview({ ...light, restState: { mode: 'snapshot' } }, blink);
+    await this.preview(light.restState.mode === 'saved' ? light : { ...light, restState: { mode: 'snapshot' } }, blink);
   }
 
   /** Einen Effekt direkt auf einem Licht testen und danach den Ruhezustand herstellen. */
   async preview(light: Light, effect: Effect, amount?: number): Promise<void> {
     const driver = this.deps.registry.get(light);
     let snap: unknown;
-    if (light.restState.mode === 'snapshot') snap = await driver.snapshot().catch(() => undefined);
+    if (light.restState.mode === 'snapshot') snap = await this.readBefore(light, driver).catch(() => undefined);
     const ratio = amountRatio(effect.amountMapping, amount);
+    this.runs++;
+    this.busy++;
     try {
       await this.runTrack(
         {
@@ -264,7 +318,8 @@ export class Player {
         effect,
       );
     } finally {
-      await this.applyRest(light, driver, snap);
+      this.busy--;
+      await this.finish([{ light, driver, snapshot: snap }]);
     }
   }
 
@@ -274,12 +329,15 @@ export class Player {
     const native = light.nativeEffects.find((n) => n.id === nativeId);
     if (!native) throw new Error('Hersteller-Effekt nicht gefunden');
     let snap: unknown;
-    if (light.restState.mode === 'snapshot') snap = await driver.snapshot().catch(() => undefined);
+    if (light.restState.mode === 'snapshot') snap = await this.readBefore(light, driver).catch(() => undefined);
+    this.runs++;
+    this.busy++;
     try {
       await driver.playNative(native, {});
       await new Promise((r) => setTimeout(r, durationMs));
     } finally {
-      await this.applyRest(light, driver, snap);
+      this.busy--;
+      await this.finish([{ light, driver, snapshot: snap }]);
     }
   }
 }

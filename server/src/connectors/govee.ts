@@ -133,7 +133,7 @@ interface GoveeSnapshot {
  * Inoffiziell: Szenen der Govee-App per ptReal.
  */
 export class GoveeDriver implements LightDriver {
-  readonly capabilities: DriverCapabilities = { realtime: false, color: true, native: true };
+  readonly capabilities: DriverCapabilities = { realtime: false, color: true, native: true, lossy: true };
   private isOn: boolean | null = null;
   private lastBrightness = -1;
 

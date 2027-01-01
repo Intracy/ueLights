@@ -229,7 +229,7 @@ export function rgbToCct(c: Rgb, min = 2700, max = 6500): number {
 
 /** Eine amaran-/Aputure-Leuchte über die Desktop-App. */
 export class AmaranDriver implements LightDriver {
-  readonly capabilities: DriverCapabilities = { realtime: false, color: true, native: true };
+  readonly capabilities: DriverCapabilities = { realtime: false, color: true, native: true, lossy: true };
   private awake: boolean | null = null;
 
   /** im Betrieb gelernt: Leuchte lehnt Farbbefehle ab */
@@ -297,6 +297,15 @@ export class AmaranDriver implements LightDriver {
       } catch {
         /* optional */
       }
+      if (cfg.cct === undefined) {
+        // Leuchte steht auf einer Farbe statt auf Weiß
+        try {
+          const h = (await this.client.request('get_hsi', this.node)) as Record<string, unknown>;
+          if (h?.hue !== undefined && h?.sat !== undefined) Object.assign(cfg, { hue: h.hue, sat: h.sat }, h.intensity !== undefined ? { intensity: h.intensity } : {});
+        } catch {
+          /* optional */
+        }
+      }
       return { cfg, sleep };
     }
   }
@@ -307,6 +316,7 @@ export class AmaranDriver implements LightDriver {
     const sleeping =
       typeof sleep === 'boolean' ? sleep : (sleep as Record<string, unknown>)?.sleep === true || cfg.sleep === true;
     if (sleeping) return this.off();
+    this.awake = null; // wirklich aufwecken, auch wenn die Leuchte zwischendurch von Hand ausging
     await this.wake();
     const intensity = Number(cfg.intensity ?? cfg.brightness);
     if (cfg.hue !== undefined && cfg.sat !== undefined) {
