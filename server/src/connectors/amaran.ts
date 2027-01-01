@@ -3,6 +3,13 @@ import WebSocket from 'ws';
 import { rgbToHsv, type ConnectionStatus, type Light, type NativeEffect, type Rgb, type Settings } from '@uelights/shared';
 import { DriverError, normalizeWsUrl, parseObject, type DriverCapabilities, type LightDriver } from './types.js';
 
+/** Mindestabstand zwischen zwei Stellbefehlen an die Desktop-App (alle Leuchten zusammen) */
+const SET_GAP_MS = 60;
+/** Ruhe nach einem Effekt, bevor der Ruhezustand gesendet wird */
+const DRAIN_MS = 300;
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 interface Waiter {
   action: string;
   resolve: (v: unknown) => void;
@@ -45,6 +52,7 @@ export class AmaranClient {
   private retryTimer: NodeJS.Timeout | null = null;
   private stopped = true;
   private seq = 0;
+  private nextSetAt = 0;
   /** ausgehandelte Protokollversion */
   protocol = 2;
   status: ConnectionStatus = { id: 'amaran', label: 'amaran Desktop', state: 'disabled' };
@@ -156,7 +164,21 @@ export class AmaranClient {
     else w.resolve(msg.data);
   }
 
-  request(action: string, nodeId?: string, args?: Record<string, unknown>, timeoutMs = 3000): Promise<unknown> {
+  /**
+   * Die App reicht jeden Stellbefehl per Bluetooth weiter. Kommen zu viele auf einmal, gehen sie unterwegs
+   * verloren, obwohl die App sie bestätigt. Deshalb laufen Stellbefehle mit Abstand hintereinander.
+   */
+  async request(action: string, nodeId?: string, args?: Record<string, unknown>, timeoutMs = 3000): Promise<unknown> {
+    if (action.startsWith('set_')) {
+      const now = Date.now();
+      const at = Math.max(now, this.nextSetAt);
+      this.nextSetAt = at + SET_GAP_MS;
+      if (at > now) await sleep(at - now);
+    }
+    return this.transmit(action, nodeId, args, timeoutMs);
+  }
+
+  private transmit(action: string, nodeId: string | undefined, args: Record<string, unknown> | undefined, timeoutMs: number): Promise<unknown> {
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new DriverError('amaran Desktop nicht verbunden'));
     const s = this.getSettings();
@@ -239,7 +261,7 @@ interface AmaranState {
 
 /** Eine amaran-/Aputure-Leuchte über die Desktop-App. */
 export class AmaranDriver implements LightDriver {
-  readonly capabilities: DriverCapabilities = { realtime: false, color: true, native: true, lossy: true };
+  readonly capabilities: DriverCapabilities = { realtime: false, color: true, native: true, lossy: true, maxRate: 3 };
   private awake: boolean | null = null;
 
   /** im Betrieb gelernt: Leuchte lehnt Farbbefehle ab */
@@ -319,7 +341,7 @@ export class AmaranDriver implements LightDriver {
     return state;
   }
 
-  async restore(raw: unknown): Promise<void> {
+  async restore(raw: unknown, again = false): Promise<void> {
     const s = raw as AmaranState | null;
     if (!s) return;
     if (s.sleep && this.awake === false) return this.off(); // schon im Standby: nicht noch einmal aufleuchten lassen
@@ -328,7 +350,14 @@ export class AmaranDriver implements LightDriver {
       await this.wake();
     }
     // Werte auch vor dem Standby setzen: sonst leuchtet sie beim nächsten Einschalten in der Effektfarbe
-    const { intensity } = s;
+    if (!again) await sleep(DRAIN_MS);
+    // Die App kennt den Wert schon und könnte die Wiederholung verschlucken: erst 0,1 % daneben, dann genau
+    if (again && !s.sleep && s.intensity !== undefined) await this.sendValues(s, s.intensity > 0 ? s.intensity - 1 : 1);
+    await this.sendValues(s, s.intensity);
+    if (s.sleep) await this.off();
+  }
+
+  private async sendValues(s: AmaranState, intensity: number | undefined): Promise<void> {
     if (s.mode === 'hsi' && s.hue !== undefined && s.sat !== undefined) {
       await this.client.request('set_hsi', this.node, { hue: s.hue, sat: s.sat, intensity });
     } else if (s.cct !== undefined) {
@@ -336,7 +365,6 @@ export class AmaranDriver implements LightDriver {
     } else if (intensity !== undefined) {
       await this.client.request('set_intensity', this.node, { intensity });
     }
-    if (s.sleep) await this.off();
   }
 
   private async wake(): Promise<void> {

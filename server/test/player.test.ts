@@ -84,7 +84,7 @@ function lamp(rest: Light['restState'], lossy = true) {
   const l = { ...light, connector: 'hue', restState: rest } as Light;
   const player = new Player(
     { registry: { get: () => driver } as never, getLights: () => [l], getGroups: () => [], getEffects: () => [], getSettings: () => ({ ...structuredClone(DEFAULT_SETTINGS), colorCommandRate: 10 }), warn: () => undefined },
-    { settleMs: 120, chainMs: 1000 },
+    { settleMs: [120], chainMs: 1000 },
   );
   const play = (c = '#ff0000') => player.play({ alerts: [{ alert: alertWith([block('a', 0, 150, c)]) }] }, new AbortController().signal, 'restore');
   return { l, player, play, log, shown: () => shown, set: (v: string) => ((shown = v), (reported = v)) };

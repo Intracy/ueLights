@@ -253,8 +253,52 @@ describe('amaran-Zustand', () => {
     expect(x.st.sleep).toBe(true);
   });
 
+  it('wiederholt den Zustand so, dass er auch bei gleichem Wert gesendet wird, und endet genau', async () => {
+    const x = lampe('Halo 60x', false);
+    const snap = await x.d.snapshot();
+    await x.d.restore(snap);
+    x.log.length = 0;
+    const seen: unknown[] = [];
+    const orig = (x.d as unknown as { client: { request: (...a: unknown[]) => Promise<unknown> } }).client;
+    const req = orig.request;
+    orig.request = async (...a: unknown[]) => {
+      if (a[0] === 'set_cct') seen.push((a[2] as { intensity: number }).intensity);
+      return req(...a);
+    };
+    await x.d.restore(snap, true);
+    expect(seen).toEqual([419, 420]);
+    expect(x.st.intensity).toBe(420);
+  });
+
   it('meldet einen Fehler, wenn die App nichts liefert', async () => {
     const d = new AmaranDriver({ id: 'a', name: 'x', config: { nodeId: 'N1' } } as unknown as Light, { request: async () => Promise.reject(new Error('weg')) } as never, () => DEFAULT_SETTINGS.amaran);
     await expect(d.snapshot()).rejects.toThrow('keinen Zustand');
+  });
+});
+
+describe('amaran-Tempo', () => {
+  it('schickt Stellbefehle mit Abstand, Abfragen sofort', async () => {
+    const wsMod = await import('ws');
+    const srv = new wsMod.WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await new Promise((r) => srv.once('listening', r));
+    const at: number[] = [];
+    srv.on('connection', (ws) =>
+      ws.on('message', (b) => {
+        const m = JSON.parse(b.toString());
+        if (String(m.action).startsWith('set_')) at.push(Date.now());
+        ws.send(JSON.stringify({ version: 2, type: 'response', code: 0, request_id: m.request_id, action: m.action, data: {} }));
+      }),
+    );
+    const c = new AmaranClient(() => ({ ...DEFAULT_SETTINGS.amaran, enabled: true, url: `127.0.0.1:${(srv.address() as { port: number }).port}` }), () => undefined);
+    c.restart();
+    await new Promise((r) => setTimeout(r, 200));
+    await Promise.all(Array.from({ length: 6 }, (_, i) => c.request('set_cct', `N${i}`, { cct: 5000 })));
+    expect(at).toHaveLength(6);
+    expect(at[5] - at[0]).toBeGreaterThanOrEqual(250);
+    const t0 = Date.now();
+    await c.request('get_sleep', 'N1');
+    expect(Date.now() - t0).toBeLessThan(50);
+    c.stop();
+    srv.close();
   });
 });
