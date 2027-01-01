@@ -9,6 +9,8 @@ export const config = {
   password: process.env.UELIGHTS_PASSWORD ?? '',
   /** Optional: StreamElements-JWT per Umgebungsvariable statt in den Einstellungen */
   seJwt: process.env.SE_JWT ?? '',
+  /** Optional: TipeeeStream-API-Key per Umgebungsvariable */
+  tipeeeKey: process.env.TIPEEE_API_KEY ?? '',
   /** Optional: Home-Assistant-Token per Umgebungsvariable */
   haToken: process.env.HA_TOKEN ?? '',
   amaranKey: process.env.AMARAN_API_KEY ?? '',

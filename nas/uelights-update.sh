@@ -14,7 +14,7 @@
 # Ordner (Standard: der Ordner dieses Skripts, z. B. /volume1/docker/uelights):
 #   app/                 Quellcode der aktuellen Version (wird bei jedem Update ersetzt)
 #   data/                Einstellungen, Alerts, Protokoll – bleibt immer erhalten
-#   .env                 optionale Einstellungen (PORT, UELIGHTS_PASSWORD, SE_JWT, HA_TOKEN)
+#   .env                 optionale Einstellungen (PORT, UELIGHTS_PASSWORD, SE_JWT, TIPEEE_API_KEY, HA_TOKEN)
 #   docker-compose.yml   wird beim ersten Lauf angelegt, danach nicht mehr verändert
 #   logs/update.log      Protokoll dieses Skripts
 
@@ -74,6 +74,7 @@ TZ=Europe/Berlin
 # Optional – sonst im Browser einstellen:
 # UELIGHTS_PASSWORD=
 # SE_JWT=
+# TIPEEE_API_KEY=
 # HA_TOKEN=
 ENV
   chmod 600 "$BASE/.env"

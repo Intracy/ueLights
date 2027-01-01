@@ -36,7 +36,7 @@
 - **5 € → Puls, 10 € → Party, ab 50 € → alles:** Betragsstufen für Spenden, Bits, Gift-Subs und Raids, jede mit eigener Lichtshow.
 - **Mehrere Hersteller in einem Alert:** Twinkly-Effekt, Govee-Szene und amaran-Blitz zeitversetzt auf einer gemeinsamen Zeitleiste.
 - **Fertige Effekte aus den Hersteller-Apps:** Twinkly-Movies, Govee-App-Szenen, amaran-Effekte und Home-Assistant-Szenen direkt auswählbar, ohne sie nachzubauen.
-- **Komplett lokal:** Die einzige Verbindung nach außen ist der WebSocket zu StreamElements, und den baut ueLights selbst auf. Keine Hersteller-Cloud, keine API-Keys, keine Portfreigabe.
+- **Komplett lokal:** Nach außen verbindet sich ueLights nur mit den Alert-Diensten, die du einschaltest (StreamElements, TipeeeStream, Twitch), und baut diese Verbindungen selbst auf. Keine Hersteller-Cloud, keine API-Keys, keine Portfreigabe.
 - **Automatisch oder auf Freigabe:** Standardmäßig lösen eingehende Alerts sofort aus. Auf Knopfdruck warten sie im Live-Feed auf dein OK.
 - **Sicher im Stream:** Flacker-Schutz, Sperre für Bildlicht, Pause, Ruhezeiten und ein großer **Alles stoppen**-Knopf.
 
@@ -94,7 +94,7 @@ Beim ersten Öffnen legst du ein Passwort fest. Danach in **Einstellungen → St
 | | |
 | --- | --- |
 | **⚡ Auslösung** | **Automatisch** (Standard): Eingehende StreamElements-Events lösen sofort aus. **Manuell**: Alerts warten im Live-Feed auf *Freigeben* oder *Verwerfen*. Umschalter oben rechts, pro Alert übersteuerbar. |
-| **🎯 Trigger** | Spende (Tip), Bits, Sub/Resub, Gift-Subs (Gift-Bomben werden gebündelt), Raid, Follow, Kanalpunkte, Chat-Nachrichten und -Befehle, Superchat, Merch, Hype-Train |
+| **🎯 Trigger** | Spende (Tip, über StreamElements oder TipeeeStream), Bits, Sub/Resub, Gift-Subs (Gift-Bomben werden gebündelt), Raid, Follow, Kanalpunkte, Chat-Nachrichten und -Befehle, Superchat, Merch, Hype-Train |
 | **🪜 Bedingungen & Stufen** | Betrag *genau / von–bis / ab*, beliebig viele Stufen mit Prüfung auf Lücken und Überschneidungen, Text in der Nachricht, Kanalpunkte-Belohnung, Plattform, Sub-Stufe, Testevents an/aus. Ein exakter Betrag (z. B. 13,37 €) schlägt jeden Bereich. |
 | **🎬 Alert-Builder** | Beliebig viele Alerts. **Zeitleiste mit Drag & Drop:** je Licht oder Gruppe eine Spur, darauf **verkettete Effekt-Blöcke** (z. B. 2 s Blitz, dann 4 s Farbwelle), verschieben, an den Kanten auf Länge ziehen, teilen, duplizieren. Gesamtdauer pro Alert/Stufe, jede Spur darf kürzer sein. Vorschau mit Abspielkopf. Priorität per Reihenfolge, Cooldown, „zusätzlich ausführen“. |
 | **🌈 Eigene Effekte** | Statisch, Puls, Strobe, Farbwechsel, Regenbogen, Lauflicht, Füllstand, Überblenden und **eigene Abfolgen** (Schritte mit Farbe, Helligkeit, Länge, hart oder überblendet). **Tempo-Verlauf** (z. B. Strobo, der langsam beginnt und immer schneller wird), Blitzlänge, Vorlagen, Live-Vorschau. Effekte lassen sich direkt im Block bauen oder in der Bibliothek speichern; der Flacker-Schutz gilt immer. Derselbe Renderer läuft auf dem Server, die Vorschau entspricht also genau dem, was die Lichter zeigen. |
@@ -144,6 +144,7 @@ Beim ersten Öffnen legst du ein Passwort fest. Danach in **Einstellungen → St
 
 ```mermaid
 flowchart LR
+  TS["TipeeeStream<br/>Socket.io + Liste"] -- "Spenden" --> N
   SE["StreamElements<br/>Astro WebSocket"] -- "Spenden · Bits · Subs<br/>Raids · Kanalpunkte · Chat" --> N
   subgraph S["ueLights-Server · Docker / Windows / Mac"]
     N["Normalisieren<br/>Duplikate · Gift-Bomben<br/>Währung"] --> E["Alert-Engine<br/>Stufen · Priorität · Cooldown<br/>Automatisch / Manuell"]
@@ -161,7 +162,7 @@ flowchart LR
 | Paket | Inhalt |
 | --- | --- |
 | [`packages/shared`](packages/shared) | Typen, Effekt-Renderer, Stufen- und Alert-Auswahl (läuft im Server **und** im Browser) |
-| [`server`](server) | Fastify, StreamElements-Client, Engine, Konnektoren, JSON-Datenhaltung |
+| [`server`](server) | Fastify, StreamElements- und TipeeeStream-Client, Engine, Konnektoren, JSON-Datenhaltung |
 | [`web`](web) | React + Vite, Material 3 in Schwarz-Violett |
 
 ## 💡 Lichter einrichten
@@ -192,6 +193,16 @@ flowchart LR
 ```
 
 Snapshots aus der Govee-App liegen nur in Govees Cloud und sind lokal nicht erreichbar.
+</details>
+
+<details>
+<summary><b>TipeeeStream</b>: Spenden, zum Beispiel für Charity-Streams</summary>
+
+- **Einstellungen → TipeeeStream:** API-Key eintragen ([tipeeestream.com/dashboard/api-key](https://www.tipeeestream.com/dashboard/api-key)) und die Verbindung aktivieren. Alternativ per `TIPEEE_API_KEY`. Der Key bleibt in ueLights und fehlt in der Sicherung.
+- Es werden **nur Spenden** übernommen. Sie kommen live (Socket.io) und werden alle 15 Sekunden mit der Spendenliste abgeglichen. Fällt die Live-Verbindung aus, lösen sie ein paar Sekunden später über die Liste aus. Jede Spende löst nur einmal aus, ältere werden beim Start nicht nachgeholt.
+- Im Alert-Builder legt **Spende kommt über** fest, ob ein Alert auf alle Spenden, nur auf StreamElements oder nur auf TipeeeStream reagiert. Ein Alert für eine bestimmte Quelle geht dort allgemeinen Alerts vor.
+- **Testen:** auf der Live-Seite unter *Testevent senden* „TipeeeStream“ wählen.
+- Die Lichter starten, sobald die Spende eingeht, nicht erst, wenn der Alert in OBS an der Reihe ist. Bei vielen Spenden auf einmal gilt *Warteschlange max.* unter Sicherheit.
 </details>
 
 <details>

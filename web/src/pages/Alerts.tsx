@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { EVENT_AMOUNT_UNIT, EVENT_TYPE_LABELS, describeAmount, newId, type Alert, type EventType, type Track } from '@uelights/shared';
+import { DONATION_SOURCE_LABELS, EVENT_AMOUNT_UNIT, EVENT_TYPE_LABELS, describeAmount, newId, type Alert, type EventType, type Track } from '@uelights/shared';
 import { api } from '../api';
 import { useData } from '../data';
 import { Icon, TopBar, confirmDelete } from '../ui';
@@ -34,6 +34,7 @@ export function alertSummary(a: Alert): string {
   const parts = [EVENT_TYPE_LABELS[a.trigger]];
   if (a.mode === 'tiers') parts.push(`${a.tiers.length} Stufen: ${a.tiers.map((t) => describeAmount(t.amount, unit)).join(', ')}`);
   else if (a.conditions.amount.mode !== 'any') parts.push(describeAmount(a.conditions.amount, unit));
+  if (a.conditions.source) parts.push(`nur ${DONATION_SOURCE_LABELS[a.conditions.source]}`);
   if (a.conditions.reward) parts.push(`„${a.conditions.reward}“`);
   if (a.conditions.textContains) parts.push(`enthält „${a.conditions.textContains}“`);
   if (a.overlap === 'additive') parts.push('zusätzlich');

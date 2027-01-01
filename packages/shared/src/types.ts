@@ -43,9 +43,17 @@ export const EVENT_AMOUNT_UNIT: Partial<Record<EventType, string>> = {
   channelPoints: 'Punkte',
 };
 
+/** Woher Spenden kommen können. Alerts lassen sich auf eine Quelle beschränken. */
+export type DonationSource = 'streamelements' | 'tipeeestream';
+
+export const DONATION_SOURCE_LABELS: Record<DonationSource, string> = {
+  streamelements: 'StreamElements',
+  tipeeestream: 'TipeeeStream',
+};
+
 export interface NormalizedEvent {
   id: string;
-  source: 'streamelements' | 'twitch' | 'test' | 'manual';
+  source: 'streamelements' | 'tipeeestream' | 'twitch' | 'test' | 'manual';
   type: EventType;
   /** Original-Typ der Quelle, z. B. "communityGiftPurchase" */
   rawType: string;
@@ -272,7 +280,9 @@ export interface AlertConditions {
   provider?: string;
   /** Sub-Stufe */
   subTier?: string;
-  /** Testevents aus dem StreamElements-Dashboard zulassen */
+  /** Nur Spenden aus dieser Quelle; leer = egal woher */
+  source?: DonationSource;
+  /** Testevents zulassen (aus dem StreamElements-Dashboard und aus ueLights) */
   allowTest: boolean;
 }
 
@@ -303,6 +313,8 @@ export interface Settings {
     channelId: string;
     topics: { activities: boolean; tips: boolean; chat: boolean };
   };
+  /** Spenden über TipeeeStream; der API-Key bleibt auf diesem Server */
+  tipeeestream: { enabled: boolean; apiKey: string };
   homeassistant: { enabled: boolean; url: string; token: string };
   amaran: {
     enabled: boolean;
@@ -369,6 +381,7 @@ export const DEFAULT_SETTINGS: Settings = {
     channelId: '',
     topics: { activities: true, tips: false, chat: true },
   },
+  tipeeestream: { enabled: false, apiKey: '' },
   homeassistant: { enabled: false, url: 'http://homeassistant.local:8123', token: '' },
   amaran: {
     enabled: false,
@@ -465,8 +478,9 @@ export interface Backup {
   effects: Effect[];
   lights: Light[];
   groups: Group[];
-  settings: Omit<Settings, 'streamelements' | 'homeassistant'> & {
+  settings: Omit<Settings, 'streamelements' | 'tipeeestream' | 'homeassistant'> & {
     streamelements: Omit<Settings['streamelements'], 'jwt'>;
+    tipeeestream?: Omit<Settings['tipeeestream'], 'apiKey'>;
     homeassistant: Omit<Settings['homeassistant'], 'token'>;
   };
 }

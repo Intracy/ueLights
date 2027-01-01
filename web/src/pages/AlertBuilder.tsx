@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  DONATION_SOURCE_LABELS,
   EVENT_AMOUNT_UNIT,
   EVENT_TYPE_LABELS,
   describeAmount,
@@ -7,6 +8,7 @@ import {
   validateTiers,
   type Alert,
   type AmountCondition,
+  type DonationSource,
   type EventType,
   type Tier,
   type Track,
@@ -205,12 +207,17 @@ export function AlertBuilder({ id }: { id: string }) {
               <Field label="Name">
                 <input value={draft.name} onChange={(e) => update({ name: e.target.value })} />
               </Field>
-              <Field label="StreamElements-Event">
+              <Field label="Event">
                 <select
                   value={draft.trigger}
                   onChange={(e) => {
                     const trigger = e.target.value as EventType;
-                    update({ trigger, mode: AMOUNT_TYPES.includes(trigger) ? draft.mode : 'single' });
+                    update({
+                      trigger,
+                      mode: AMOUNT_TYPES.includes(trigger) ? draft.mode : 'single',
+                      // Die Quelle gibt es nur bei Spenden
+                      conditions: trigger === 'tip' ? draft.conditions : { ...draft.conditions, source: undefined },
+                    });
                   }}
                 >
                   {Object.entries(EVENT_TYPE_LABELS).map(([k, v]) => (
@@ -220,6 +227,28 @@ export function AlertBuilder({ id }: { id: string }) {
                   ))}
                 </select>
               </Field>
+              {draft.trigger === 'tip' && (
+                <Field
+                  label="Spende kommt über"
+                  hint={
+                    draft.conditions.source
+                      ? `Reagiert nur auf Spenden über ${DONATION_SOURCE_LABELS[draft.conditions.source]} und geht dort Alerts vor, die für alle Quellen gelten.`
+                      : 'Reagiert auf Spenden aus allen verbundenen Quellen.'
+                  }
+                >
+                  <select
+                    value={draft.conditions.source ?? ''}
+                    onChange={(e) => update({ conditions: { ...draft.conditions, source: (e.target.value || undefined) as DonationSource | undefined } })}
+                  >
+                    <option value="">StreamElements und TipeeeStream</option>
+                    {Object.entries(DONATION_SOURCE_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        nur {v}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
               {AMOUNT_TYPES.includes(draft.trigger) && (
                 <Segmented
                   label="Betrag"

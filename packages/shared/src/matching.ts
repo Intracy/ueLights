@@ -79,6 +79,8 @@ export function alertMatches(alert: Alert, ev: NormalizedEvent): AlertMatch | nu
   if (alert.trigger !== ev.type) return null;
   const c = alert.conditions;
   if (ev.isTest && !c.allowTest) return null;
+  // Testevents ohne Quelle passen zu jeder
+  if (c.source && ev.source !== 'test' && ev.source !== 'manual' && ev.source !== c.source) return null;
   if (c.provider && ev.provider && c.provider.toLowerCase() !== ev.provider.toLowerCase()) return null;
   if (c.textContains && !(ev.message ?? '').toLowerCase().includes(c.textContains.toLowerCase())) return null;
   if (c.reward && (ev.reward ?? '').trim().toLowerCase() !== c.reward.trim().toLowerCase()) return null;
@@ -87,6 +89,8 @@ export function alertMatches(alert: Alert, ev: NormalizedEvent): AlertMatch | nu
   let specificity = 0;
   if (c.textContains) specificity += 1;
   if (c.reward) specificity += 2;
+  // Eigens für eine Quelle gebaute Alerts gehen allgemeinen vor, auch wenn deren Betrag genauer passt
+  if (c.source) specificity += 100;
 
   if (alert.mode === 'tiers') {
     if (!matchAmount(c.amount, ev.amount)) return null;

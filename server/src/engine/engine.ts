@@ -74,7 +74,7 @@ export class AlertEngine {
     return this.pending.size;
   }
 
-  /** Event aus StreamElements oder Test verarbeiten. */
+  /** Event aus einer Quelle oder Test verarbeiten. */
   handle(ev: NormalizedEvent, dropReason?: string, opts: { forcePlay?: boolean } = {}): void {
     const settings = this.getSettings();
     const receivedAt = new Date().toISOString();
@@ -84,7 +84,7 @@ export class AlertEngine {
 
     if (dropReason) return skip(dropReason);
     const age = Date.now() - Date.parse(ev.ts);
-    if (!ev.isTest && ev.source === 'streamelements' && Number.isFinite(age) && age > settings.safety.staleEventSec * 1000) {
+    if (!ev.isTest && (ev.source === 'streamelements' || ev.source === 'tipeeestream') && Number.isFinite(age) && age > settings.safety.staleEventSec * 1000) {
       return skip(`Zu alt (${Math.round(age / 1000)} s) – nur protokolliert`);
     }
     if (settings.safety.paused) return skip('Alerts pausiert');

@@ -5,6 +5,7 @@ import { api } from './api';
 export type PublicSettings = Settings & {
   meta: {
     jwtFromEnv: boolean;
+    tipeeeKeyFromEnv: boolean;
     haTokenFromEnv: boolean;
     amaranKeyFromEnv?: boolean;
     passwordFromEnv: boolean;
