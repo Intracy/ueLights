@@ -190,3 +190,71 @@ describe('Bi-Color-Leuchten', () => {
     expect(d.colorMode()).toBe('cct');
   });
 });
+
+/** Leuchte nach Protokoll v2: get_node_config nennt nur Fähigkeiten, die Werte kommen einzeln */
+function lampe(name: string, hsi: boolean) {
+  const st = { sleep: false, intensity: 420, cct: { cct: 3200, gm: 100, intensity: 420 }, hsi: { hue: 10, sat: 20, intensity: 1 } };
+  const log: string[] = [];
+  const request = async (action: string, _n?: string, a: Record<string, unknown> = {}) => {
+    if (action.startsWith('set_')) log.push(action);
+    if (action === 'get_node_config') return { cct_support: true, cct_min: 2700, cct_max: 6500, hsi_support: hsi };
+    if (action === 'get_sleep') return st.sleep;
+    if (action === 'get_intensity') return st.intensity;
+    if (action === 'get_cct') return { ...st.cct };
+    if (action === 'get_hsi' && hsi) return { ...st.hsi };
+    if (action === 'set_sleep') return void (st.sleep = a.sleep as boolean);
+    if (action === 'set_cct') {
+      Object.assign(st.cct, a);
+      return void (st.intensity = a.intensity as number);
+    }
+    if (action === 'set_hsi' && hsi) {
+      Object.assign(st.hsi, a);
+      return void (st.intensity = a.intensity as number);
+    }
+    throw new Error('nicht unterstützt');
+  };
+  const l = { id: 'a', name, connector: 'amaran', config: { nodeId: 'N1' }, role: 'deco', enabled: true, restState: { mode: 'snapshot' }, nativeEffects: [] } as unknown as Light;
+  return { st, log, d: new AmaranDriver(l, { protocol: 2, request } as never, () => DEFAULT_SETTINGS.amaran) };
+}
+
+describe('amaran-Zustand', () => {
+  it('stellt Weißton und Helligkeit wieder her', async () => {
+    for (const x of [lampe('Halo 60x', false), lampe('Pano 60c', true)]) {
+      const snap = JSON.parse(JSON.stringify(await x.d.snapshot()));
+      expect(snap).toMatchObject({ mode: 'cct', cct: 3200, intensity: 420, sleep: false });
+      await x.d.setColor({ r: 0, g: 0, b: 255 }, 5);
+      await x.d.restore(snap);
+      expect(x.st).toMatchObject({ sleep: false, intensity: 420, cct: { cct: 3200, gm: 100 } });
+      expect(x.log.at(-1)).toBe('set_cct');
+    }
+  });
+
+  it('erkennt, wenn die Leuchte auf einer Farbe steht', async () => {
+    const x = lampe('Pano 60c', true);
+    await x.d.setColor({ r: 255, g: 0, b: 255 }, 33);
+    const snap = await x.d.snapshot();
+    expect(snap).toMatchObject({ mode: 'hsi', hue: 300, sat: 100, intensity: 330 });
+    await x.d.setColor({ r: 0, g: 255, b: 0 }, 100);
+    await x.d.restore(snap);
+    expect(x.st.hsi).toMatchObject({ hue: 300, sat: 100, intensity: 330 });
+  });
+
+  it('schickt eine Leuchte im Standby zurück in den Standby und lässt sie beim zweiten Senden nicht aufleuchten', async () => {
+    const x = lampe('Pano 60c', true);
+    x.st.sleep = true;
+    const snap = await x.d.snapshot();
+    await x.d.setColor({ r: 0, g: 255, b: 0 }, 100);
+    expect(x.st.sleep).toBe(false);
+    await x.d.restore(snap);
+    expect(x.st).toMatchObject({ sleep: true, cct: { cct: 3200, intensity: 420 } });
+    x.log.length = 0;
+    await x.d.restore(snap);
+    expect(x.log).toEqual(['set_sleep']);
+    expect(x.st.sleep).toBe(true);
+  });
+
+  it('meldet einen Fehler, wenn die App nichts liefert', async () => {
+    const d = new AmaranDriver({ id: 'a', name: 'x', config: { nodeId: 'N1' } } as unknown as Light, { request: async () => Promise.reject(new Error('weg')) } as never, () => DEFAULT_SETTINGS.amaran);
+    await expect(d.snapshot()).rejects.toThrow('keinen Zustand');
+  });
+});
